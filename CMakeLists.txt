@@ -24,7 +24,7 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64)$" OR WIN32)
     hle_win32/filesystem_service.cpp hle_win32/player.cpp hle_win32/ipc_dispatcher.cpp
     hle_win32/kernel_services.cpp dm/peanuts/reuse/x64_block.cpp)
   if(WIN32)
-    find_package(Python3 3.12 REQUIRED COMPONENTS Interpreter)
+    find_package(Python3 3.12 REQUIRED COMPONENTS Interpreter Development.Module)
   else()
     find_package(Python3 3.12 QUIET COMPONENTS Interpreter)
   endif()
@@ -155,3 +155,31 @@ target_link_libraries(PeanutsPC PRIVATE pc_presenter recompiler_x64 SDL2::SDL2 V
 
 add_test(NAME sdl_vulkan_loader COMMAND PeanutsPC --check-sdl-vulkan)
 set_tests_properties(sdl_vulkan_loader PROPERTIES TIMEOUT 30)
+
+# Draw ImGui into an SDL RGBA surface, submitted through the same Vulkan
+# swapchain as guest frames. No second device or window renderer is needed.
+include(FetchContent)
+FetchContent_Declare(imgui URL https://codeload.github.com/ocornut/imgui/tar.gz/refs/tags/v1.91.9b
+  URL_HASH SHA256=8e1bbc76c71d74fef2fb85db7e7ca8eba13d6a86623c54992b60162db554ffdb)
+FetchContent_MakeAvailable(imgui)
+add_library(pc_imgui STATIC ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp
+  ${imgui_SOURCE_DIR}/imgui_widgets.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp
+  ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl2.cpp ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlrenderer2.cpp)
+target_include_directories(pc_imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
+target_link_libraries(pc_imgui PUBLIC SDL2::SDL2)
+find_package(nlohmann_json CONFIG REQUIRED)
+target_sources(PeanutsPC PRIVATE ui_win32/desktop_launcher.cpp ui_win32/boot_status_overlay.cpp)
+target_include_directories(PeanutsPC PRIVATE ui_win32)
+target_link_libraries(PeanutsPC PRIVATE pc_imgui nlohmann_json::nlohmann_json shell32)
+Python3_add_library(_nxyaz0 MODULE dm/peanuts/pack_worker/nxyaz0.c)
+target_compile_features(_nxyaz0 PRIVATE c_std_17)
+set(PC_NXIMPORT_DIR "" CACHE PATH "Native x64 MinGW build of dm/peanuts/import")
+if(PC_NXIMPORT_DIR)
+  add_custom_target(stage_importer ALL
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PC_NXIMPORT_DIR}/nximport_cli.exe"
+      "${PC_NXIMPORT_DIR}/libnximport.dll" "$<TARGET_FILE_DIR:PeanutsPC>" VERBATIM)
+  add_test(NAME bundled_importer COMMAND Python3::Interpreter "${CMAKE_SOURCE_DIR}/tests/bundled_importer.py"
+    "$<TARGET_FILE_DIR:PeanutsPC>" "${PC_NXIMPORT_DIR}/direct_test.exe")
+endif()
+add_test(NAME launcher_smoke COMMAND PeanutsPC --check-launcher)
+set_tests_properties(launcher_smoke PROPERTIES TIMEOUT 45)

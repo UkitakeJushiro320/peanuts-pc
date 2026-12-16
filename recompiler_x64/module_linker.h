@@ -1,5 +1,6 @@
 #pragma once
 #include "guest_loader.h"
+#include <atomic>
 #include <filesystem>
 #include <map>
 namespace pc::cpu {
@@ -21,5 +22,6 @@ Program link_modules(Memory &, uint64_t, std::vector<Object>,
 Program load_directory(Memory &, uint64_t, const std::filesystem::path &,
                        const Overrides &overrides = {},
                        const std::filesystem::path &modRoot = {},
-                       const std::filesystem::path &profile = {});
+                       const std::filesystem::path &profile = {},
+                       std::atomic<int> *stage = nullptr);
 } // namespace pc::cpu

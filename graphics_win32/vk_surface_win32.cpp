@@ -7,6 +7,7 @@
 #include <stdexcept>
 
 void load_sdl_vulkan() {
+    SDL_EventState(SDL_DROPFILE, SDL_ENABLE);
     if (SDL_Vulkan_LoadLibrary(nullptr) != 0)
         throw std::runtime_error(std::string("SDL_Vulkan_LoadLibrary: ") + SDL_GetError());
 }

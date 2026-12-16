@@ -3,7 +3,7 @@
 #     a shared library libnximport.so with the JNI (dev.peanuts.importer.Native), 16 KB page aligned like the host's libraries;
 #   - standalone on a PC for the tests: cmake -S dm/peanuts/import -B build && cmake --build build → nximport_cli (and libnximport.so).
 #   - standalone on Windows with MinGW-w64 GCC (MSYS2 UCRT64 or WinLibs): cmake -G "MinGW Makefiles" -S dm/peanuts/import -B build; MSVC is not supported.
-#     No libnximport there (its hidden-visibility export has no use on Windows): nximport_cli, comp_test, zip_test, crypto_test and lz4_test, linked -static so the .exe runs alone.
+#     Builds libnximport.dll and nximport_cli, comp_test, zip_test, crypto_test and lz4_test, linked -static so the .exe runs alone.
 #     Needs zlib with its static library there too (MSYS2: mingw-w64-ucrt-x86_64-zlib).
 cmake_minimum_required(VERSION 3.22)
 project(nximport C)
@@ -35,7 +35,7 @@ else()
   target_link_libraries(nximport PRIVATE Threads::Threads ZLIB::ZLIB)
   if(WIN32)
     target_compile_definitions(nximport PRIVATE NXIMPORT_BUILDING_DLL)
-    target_link_options(nximport PRIVATE -static-libgcc -Wl,-Bstatic -lpthread -lz -Wl,-Bdynamic)
+    target_link_options(nximport PRIVATE -static)
   endif()
   add_executable(nximport_cli ${CMAKE_CURRENT_SOURCE_DIR}/nximport_cli.c ${NXIMPORT_SOURCES})   # the sources themselves: its ncainfo command uses the internals
   target_include_directories(nximport_cli PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

@@ -17,8 +17,18 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-zlib
+      - name: Build native importer with Winpthreads
+        shell: msys2 {0}
+        run: |
+          cmake -S dm/peanuts/import -B nxbuild -G Ninja -DCMAKE_BUILD_TYPE=Release -DZLIB_USE_STATIC_LIBS=ON
+          cmake --build nxbuild --target nximport nximport_cli direct_test -j 4
+          ctest --test-dir nxbuild -R '^direct_test$' --output-on-failure
       # Manifest mode installs sdl2[vulkan]:x64-windows from vcpkg.json.
-      - run: cmake -B build -G "Visual Studio 17 2022" -A x64 -T ${{ matrix.toolset }} -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows
+      - run: cmake -B build -G "Visual Studio 17 2022" -A x64 -T ${{ matrix.toolset }} -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows -DPython3_EXECUTABLE="$( (Get-Command python.exe).Source )" -DPC_NXIMPORT_DIR="$pwd/nxbuild"
       - name: Build Windows targets
         shell: pwsh
         run: |
@@ -33,6 +43,8 @@ jobs:
       - name: Run Windows tests
         shell: pwsh
         run: |
+          $pythonDir = Split-Path (Get-Command python.exe).Source
+          Copy-Item "$pythonDir/python312.dll" build/Release/
           if (!(Test-Path build/Release/SDL2.dll)) { throw 'Missing app-local SDL2.dll' }
           # GPU-less runners need a Win32 surface-capable ICD. Keep Mesa out of Release.
           $mesa = Join-Path $env:RUNNER_TEMP mesa
@@ -58,7 +70,7 @@ jobs:
           if ($status -ne 0) {
             Write-Output "::error::ICD $($driver.FullName)"
             Select-String -Path build/Testing/Temporary/LastTest.log -Pattern 'loader|ERROR|WARNING' | Select-Object -Last 8 | ForEach-Object { Write-Output "::error::$($_.Line)" }
-            Select-String -Path build/Testing/Temporary/LastTest.log -Pattern "SDL_Vulkan_LoadLibrary" | ForEach-Object { Write-Output "::error::$($_.Line)" }
+            Select-String -Path build/Testing/Temporary/LastTest.log -Pattern "SDL_Vulkan_LoadLibrary|Traceback|Error:|AssertionError|launcher_smoke" | ForEach-Object { Write-Output "::error::$($_.Line)" }
             Get-Content build/Testing/Temporary/LastTestsFailed.log | ForEach-Object { Write-Output "::error::Failed test $_" }
           }
           exit $status
@@ -67,5 +79,7 @@ jobs:
           name: peanuts-player-${{ matrix.toolset }}
           path: |
             build/Release/peanuts_player_win32.exe
+            build/Release/nximport_cli.exe
+            build/Release/_nxyaz0.pyd
             build/Release/*.dll
           if-no-files-found: error

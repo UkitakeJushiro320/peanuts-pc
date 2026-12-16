@@ -91,7 +91,9 @@ std::string read(const std::filesystem::path &path) {
 } // namespace
 void desktop_loop(Presenter &display, const std::filesystem::path &dir,
                   const char *module, SDL_Window *window,
-                  std::unique_ptr<cpu::Player> owner) {
+                  std::unique_ptr<cpu::Player> owner,
+                  std::function<void()> waiting, std::filesystem::path *dropped,
+                  bool *quit) {
   using namespace cpu;
   Audio audio;
   Local local;
@@ -102,6 +104,7 @@ void desktop_loop(Presenter &display, const std::filesystem::path &dir,
   Module guest{};
   Arm64State state{};
   std::vector<uint32_t> pixels{0xff261f1b};
+  bool received = false;
   unsigned width = 1, height = 1;
   std::mutex screen;
   auto player = std::move(owner);
@@ -119,6 +122,7 @@ void desktop_loop(Presenter &display, const std::filesystem::path &dir,
   }
   runtime.present = [&](auto frame, unsigned w, unsigned h) {
     std::lock_guard g(screen);
+    received = true;
     pixels.assign(frame.begin(), frame.end());
     width = w;
     height = h;
@@ -222,10 +226,20 @@ void desktop_loop(Presenter &display, const std::filesystem::path &dir,
       controller(pad, SDL_GameControllerClose);
   while (runtime.active) {
     SDL_Event e;
-    while (SDL_PollEvent(&e))
+    while (SDL_PollEvent(&e)) {
+      if (e.type == SDL_DROPFILE) {
+        if (dropped)
+          *dropped = std::filesystem::u8path(e.drop.file);
+        SDL_free(e.drop.file);
+        if (dropped)
+          return;
+      }
+      if (e.type == SDL_QUIT && quit)
+        *quit = true;
       if (e.type == SDL_QUIT ||
           (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE))
         return;
+    }
     auto keyboard = SDL_GetKeyboardState(nullptr);
     uint64_t mask = 0;
     constexpr SDL_Scancode keys[] = {SDL_SCANCODE_Z,     SDL_SCANCODE_X,
@@ -264,7 +278,12 @@ void desktop_loop(Presenter &display, const std::filesystem::path &dir,
       continue;
     }
     std::lock_guard guard(screen);
-    display.present(pixels, width, height);
+    if (waiting && !received)
+      waiting();
+    else
+      display.present(pixels, width, height);
   }
+  if (player && player->trace.halted)
+    throw std::runtime_error("Guest worker stopped");
 }
 } // namespace pc

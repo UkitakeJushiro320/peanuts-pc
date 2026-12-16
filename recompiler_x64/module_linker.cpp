@@ -299,7 +299,8 @@ Program link_modules(Memory &m, U base, std::vector<Object> objects,
 Program load_directory(Memory &m, U base, const std::filesystem::path &root,
                        const Overrides &overrides,
                        const std::filesystem::path &modRoot,
-                       const std::filesystem::path &profile) {
+                       const std::filesystem::path &profile,
+                       std::atomic<int> *stage) {
   std::vector<Object> objects;
   auto dir =
       std::filesystem::is_directory(root / "exefs") ? root / "exefs" : root;
@@ -350,6 +351,8 @@ Program load_directory(Memory &m, U base, const std::filesystem::path &root,
           t->event("patch", ",\"path\":" + quote(path.string()));
     }
   }
+  if (stage)
+    *stage = 3;
   return link_modules(m, base, std::move(objects), overrides);
 }
 } // namespace pc::cpu

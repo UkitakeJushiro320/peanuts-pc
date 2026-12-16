@@ -66,16 +66,33 @@ std::string title(std::string value) {
 }
 } // namespace
 Player::Player(fs::path game, const fs::path &data, const fs::path &profiles,
-               const fs::path &output, bool allow)
+               const fs::path &output, bool allow, std::atomic<int> *stage)
     : trace(output, allow), runtime(data) {
   BootTrace::Scope boot(&trace);
+#ifdef _WIN32
+  auto keys = fs::absolute(data / "prod.keys");
+  if (fs::is_regular_file(keys)) {
+    _wputenv_s(L"NX_KEYS", keys.c_str());
+    _wputenv_s(L"DM_NX_KEYS", keys.c_str());
+  }
+#endif
   std::string id = title(game.filename().string());
   if (!id.empty() && !exists(game))
     game = data / "imports" / id;
   if (!fs::is_directory(game)) {
 #ifdef _WIN32
+    if (!fs::is_regular_file(game))
+      throw std::runtime_error(
+          "Game not found. Open the game or extracted folder again.");
+    if (!GetEnvironmentVariableW(L"NX_KEYS", nullptr, 0) &&
+        !fs::exists(
+            fs::path(getenv("USERPROFILE") ? getenv("USERPROFILE") : "") /
+            ".switch/prod.keys"))
+      throw std::runtime_error("Missing prod.keys. Open Settings and import "
+                               "your own prod.keys file.");
     auto file = L"\"" + fs::absolute(game).wstring() + L"\"";
-    std::istringstream probe(importCommand(L"probe " + file));
+    auto outputText = importCommand(L"probe " + file);
+    std::istringstream probe(outputText);
     std::string line;
     while (std::getline(probe, line)) {
       std::istringstream row(line);
@@ -87,7 +104,9 @@ Player::Player(fs::path game, const fs::path &data, const fs::path &profiles,
       }
     }
     if (id.empty())
-      throw std::runtime_error("No base application in dump");
+      throw std::runtime_error(
+          "No base application found. Check your dump and prod.keys. " +
+          outputText.substr(0, 512));
     game = fs::absolute(data / "imports" / id);
     fs::create_directories(game);
     importCommand(L"exefs \"" + game.wstring() + L"\" " +
@@ -127,6 +146,7 @@ Player::Player(fs::path game, const fs::path &data, const fs::path &profiles,
     tid >> v;
     id = title(v);
   }
+  titleId = id;
   uint64_t reserve = 0, alias = 0, stack = 0;
   uint64_t heap = 0x10000000;
   name = game.filename().string();
@@ -145,6 +165,7 @@ Player::Player(fs::path game, const fs::path &data, const fs::path &profiles,
   };
   for (auto &p : registry)
     if (id == p.id && modded == p.modded) {
+      profiled = true;
       name = p.name;
       reserve = p.reserve;
       alias = p.alias;
@@ -157,6 +178,8 @@ Player::Player(fs::path game, const fs::path &data, const fs::path &profiles,
 #endif
   if (!id.empty()) {
     std::ifstream profile(profiles / id / "game.tsv");
+    if (profile)
+      profiled = true;
     std::string line;
     while (std::getline(profile, line)) {
       std::istringstream row(line);
@@ -215,6 +238,8 @@ Player::Player(fs::path game, const fs::path &data, const fs::path &profiles,
       throw std::runtime_error("unknown HLE group");
     hooks[symbol] = {Service(group), cmd};
   }
+  if (stage)
+    *stage = 1;
   auto &rom = runtime.files.rom;
   auto mount = [&](const fs::path &folder) {
     for (auto leaf : {"romfs", "romfs.img", "romfs.bin"})
@@ -238,8 +263,10 @@ Player::Player(fs::path game, const fs::path &data, const fs::path &profiles,
   memory.vm = &vm;
   trace.memory = &memory;
   try {
+    if (stage)
+      *stage = 2;
     program = load_directory(memory, memory.base, directory, hooks, modRoot,
-                             id.empty() ? fs::path{} : profiles / id);
+                             id.empty() ? fs::path{} : profiles / id, stage);
   } catch (const std::exception &e) {
     trace.stop("loader", ",\"error\":" + quote(e.what()));
     throw;

@@ -1,12 +1,13 @@
 #include "boot_trace_harness.h"
 #include "desktop.h"
+#include "desktop_launcher.h"
 #include "platform_win32/platform.hpp"
 #include "player.h"
 #include <SDL.h>
 #include <SDL_vulkan.h>
-#include <string_view>
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 #include <vulkan/vulkan.h>
 
 void load_sdl_vulkan();
@@ -34,7 +35,8 @@ int main(int argc, char **argv) {
   SDL_SetMainReady();
   Desktop desktop;
   bool headless = false;
-  const bool check = argc == 2 && std::string_view(argv[1]) == "--check-sdl-vulkan";
+  const bool check =
+      argc == 2 && std::string_view(argv[1]) == "--check-sdl-vulkan";
   try {
     if (check) {
       if (SDL_Init(SDL_INIT_VIDEO) != 0)
@@ -48,11 +50,12 @@ int main(int argc, char **argv) {
       return 0;
     }
     auto root = pc::data_directory();
-    pc::cpu::BootOptions options(argc, argv);
+    bool smoke = argc == 2 && std::string_view(argv[1]) == "--check-launcher";
+    pc::cpu::BootOptions options(smoke ? 1 : argc, argv);
     headless = options.headless;
     auto game = options.game;
     std::unique_ptr<pc::cpu::Player> player;
-    if (!game.empty())
+    if (headless && !game.empty())
       player = std::make_unique<pc::cpu::Player>(game, root, "dm/games",
                                                  options.output, options.allow);
     if (headless) {
@@ -86,14 +89,17 @@ int main(int argc, char **argv) {
           "Cannot initialize Vulkan. Check the GPU driver.");
     desktop.surface = create_surface(desktop.instance, desktop.window);
     pc::Presenter presenter(desktop.instance, desktop.surface);
-    if (player)
-      SDL_SetWindowTitle(desktop.window, player->name.c_str());
+    if (smoke || argc == 1 || !game.empty()) {
+      pc::launcher(presenter, desktop.window, root, options, smoke);
+      return 0;
+    }
     pc::desktop_loop(presenter, root, !player && argc > 1 ? argv[1] : nullptr,
                      desktop.window, std::move(player));
     return 0;
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';
-    if (headless || check) {
+    if (headless || check ||
+        (argc == 2 && std::string_view(argv[1]) == "--check-launcher")) {
       return 1;
     }
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Peanuts PC", error.what(),
