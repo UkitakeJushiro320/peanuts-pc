@@ -133,6 +133,19 @@ void BootTrace::stop(std::string_view why, std::string fields) {
   event("blocker", ",\"detail\":" + first);
   std::cerr << "Boot blocker: " << first << '\n';
 }
+void BootTrace::enter(uint64_t pc, uint32_t opcode) {
+  bool fresh;
+  {
+    std::lock_guard lock(mutex);
+    fresh = visited.insert(pc).second;
+  }
+  if (fresh)
+    event("block", ",\"opcode\":" + num(opcode));
+  if (auto it = presents.find(pc); it != presents.end())
+    event("nvn_present_call",
+          ",\"symbol\":" + quote(it->second) + ",\"texture_index\":" +
+              num(guest->x[it->second == "nvnQueuePresentTexture" ? 2 : 1]));
+}
 void BootTrace::call(unsigned group, uint32_t id, const Arm64State &s,
                      bool done, Result r) {
   if (!group && !done)
@@ -142,11 +155,16 @@ void BootTrace::call(unsigned group, uint32_t id, const Arm64State &s,
   std::string fields =
       group ? ",\"group\":" + num(group) + ",\"command\":" + num(id)
             : ",\"svc_id\":" + num(id);
+  if (group && group <= 7) {
+    constexpr const char *groups[] = {"fs",     "hid", "nvdrv", "audio",
+                                      "socket", "am",  "vi"};
+    fields += ",\"interface\":" + quote(groups[group - 1]);
+  }
   if (group && symbols.contains(s.pc))
     fields += ",\"symbol\":" + quote(symbols.at(s.pc));
   if (done) {
     fields += ",\"status\":" + num(unsigned(r)) + ",\"result\":" + num(s.x[0]);
-    if (r == Result::unbound)
+    if (r == Result::unbound && (!group || guest == &s))
       stop(group ? "hle" : "svc", fields);
   } else {
     fields += ",\"args\":[";

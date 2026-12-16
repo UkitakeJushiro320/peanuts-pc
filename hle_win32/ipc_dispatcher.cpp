@@ -167,6 +167,7 @@ Result Ipc::request(Arm64State &s, Memory &m, const Bridge &bridge) {
       memcpy(text, msg.payload.data(), 8);
       if (t)
         t->event("sm:GetService", ",\"interface\":" + quote(text));
+      identity += ",\"interface\":" + quote(text);
       if (!services.contains(text) && !systemService(text))
         status = 0x415;
       else if (domain) {
@@ -243,6 +244,7 @@ Result Ipc::request(Arm64State &s, Memory &m, const Bridge &bridge) {
       if (t) {
         ++t->missing;
         t->event("ipc_failure", identity);
+        t->stop("ipc", identity);
       }
       return result;
     } else

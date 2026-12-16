@@ -1,4 +1,5 @@
 #include "filesystem_service.h"
+#include "boot_trace_harness.h"
 #include <algorithm>
 #include <cstring>
 #include <fstream>
@@ -99,6 +100,9 @@ Result FilesystemService::invoke(Arm64State &s, Memory &m, uint32_t cmd) {
     }
     if (cmd == 7 || cmd == 8 || cmd == 12) {
       auto path = string(x[1]);
+      if (auto t = BootTrace::current)
+        t->event("fs_path",
+                 ",\"command\":" + num(cmd) + ",\"path\":" + quote(path));
       bool save = path.starts_with("save:/");
       std::optional<FileEntry> entry;
       if (save) {

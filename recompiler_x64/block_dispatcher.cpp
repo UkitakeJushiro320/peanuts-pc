@@ -99,9 +99,18 @@ Result Dispatcher::run(Arm64State &s, Memory &m, const Bridge &bridge,
       return Result::bad_pc;
     }
     auto before = chain.remaining;
+    // Trace every executed block boundary, including cached native tail edges.
+    bool tracing = t && t->out.is_open();
+    if (tracing) {
+      t->enter(s.pc, text[(s.pc - base) / 4]);
+      chain.remaining = 1;
+    }
     auto result = blocks.at(s.pc)->chained(s, m, bridge, &chain);
     if (t) {
-      t->blocks += before - chain.remaining + (result != Result::ok);
+      if (tracing)
+        chain.remaining = before - 1;
+      t->blocks +=
+          tracing ? 1 : before - chain.remaining + (result != Result::ok);
       if (result == Result::fault || result == Result::bad_pc)
         t->stop("guest_fault");
     }

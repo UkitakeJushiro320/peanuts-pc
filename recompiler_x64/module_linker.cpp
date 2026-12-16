@@ -39,12 +39,18 @@ struct Dynamic {
     memcpy(&x, image.bytes.data() + pos, sizeof x);
     return x;
   }
-  void write(U pos, U v) {
+  void write(U pos, U v, uint32_t type = 0) {
     range(pos, 8);
     memcpy(image.bytes.data() + pos, &v, 8);
     if (auto t = BootTrace::current; t && t->out.is_open())
-      t->event("relocation", ",\"base\":" + num(base) + ",\"offset\":" +
-                                 num(pos) + ",\"value\":" + num(v));
+      t->event("relocation", ",\"base\":" + num(base) +
+                                 ",\"offset\":" + num(pos) +
+                                 ",\"value\":" + num(v) + ",\"kind\":" +
+                                 quote(type == 257    ? "R_AARCH64_ABS64"
+                                       : type == 1025 ? "R_AARCH64_GLOB_DAT"
+                                       : type == 1026 ? "R_AARCH64_JUMP_SLOT"
+                                       : type == 1027 ? "R_AARCH64_RELATIVE"
+                                                      : "RELR"));
   }
   Dynamic(Image &im, U at) : image(im), base(at) {
     U mod = read<uint32_t>(4);
@@ -103,7 +109,7 @@ struct Dynamic {
         if (!type)
           continue;
         if (type == 1027) {
-          write(rel.where, base + rel.add);
+          write(rel.where, base + rel.add, type);
           continue;
         }
         if (type != 257 && type != 1025 && type != 1026)
@@ -123,7 +129,7 @@ struct Dynamic {
           throw std::runtime_error("unresolved R_AARCH64_" + num(type) +
                                    " at " + num(base + rel.where) + ": " +
                                    name);
-        write(rel.where, value + rel.add);
+        write(rel.where, value + rel.add, type);
       }
     }
     U pos = tags[36], len = tags[35], cursor = 0;
@@ -240,6 +246,10 @@ Program link_modules(Memory &m, U base, std::vector<Object> objects,
     thunks.emplace_back(base + end, h);
     end += 4;
   }
+  if (auto t = BootTrace::current)
+    for (auto name : {"nvnQueuePresentTexture", "nvnWindowPresentTexture"})
+      if (p.symbols.contains(name))
+        t->presents[p.symbols.at(name)] = name;
   require(end <= UINT32_MAX && base <= UINT64_MAX - align(end));
   std::vector<uint8_t> code(end);
   for (auto &d : modules) {

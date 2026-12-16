@@ -1,3 +1,4 @@
+#include "boot_trace_harness.h"
 #include "guest_vmem.h"
 #include "runtime.h"
 namespace pc::cpu {
@@ -15,6 +16,12 @@ Result Runtime::kernelCall(Arm64State &s, Memory &m, uint32_t id) {
       break;
     case 5:
       s.x[1] = heapLimit;
+      break;
+    case 12:
+      s.x[1] = aliasBase;
+      break;
+    case 13:
+      s.x[1] = stackBase ? stackBase + stackSize - aliasBase : 0;
       break;
     case 14:
       s.x[1] = stackBase;
@@ -46,6 +53,15 @@ Result Runtime::kernelCall(Arm64State &s, Memory &m, uint32_t id) {
       }
     }
     s.x[1] = ipc.connect(name);
+    if (auto t = BootTrace::current) {
+      auto fields =
+          ",\"service\":" + quote(name) + ",\"handle\":" + num(s.x[1]);
+      t->event("connect", fields);
+      if (!s.x[1]) {
+        t->stop("connect", fields);
+        return Result::unbound;
+      }
+    }
     s.x[0] = s.x[1] ? 0 : 0xf601;
     return Result::ok;
   }

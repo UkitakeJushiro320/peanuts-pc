@@ -50,4 +50,38 @@ int main() {
           last < text.find("\"summary\"") && text.ends_with("}}\n"));
     CHECK((text.find("\"svc_id\":7") != text.npos) == allow);
   }
+  // Diagnostic IPC must never turn an unknown GPU method into a successful
+  // frame.
+  {
+    Player p(game, w.root / "data", w.root, w.root / "gpu.json", true);
+    auto tls = p.state.tpidrro_el0, entries = tls + 256, words = tls + 512;
+    uint32_t data[64]{};
+    data[0] = 4;
+    data[1] = 10;
+    data[4] = 0x49434653;
+    data[6] = 0x4808;
+    memcpy(data + 8, &entries, 8);
+    data[10] = 1;
+    memcpy(p.memory.map(tls, sizeof data, 2), data, sizeof data);
+    uint64_t entry = words | (2ull << 42);
+    memcpy(p.memory.map(entries, 8, 2), &entry, 8);
+    uint32_t commands[2] = {(1u << 29) | (1u << 16) | (3u << 13) | 0x345, 42};
+    memcpy(p.memory.map(words, 8, 2), commands, 8);
+    p.state.x[0] = p.runtime.ipc.connect("nvdrv");
+    CHECK(p.step(8) == Result::unbound);
+    CHECK(p.trace.first.find("\"method\":837") != std::string::npos &&
+          p.trace.first.find("\"subchannel\":3") != std::string::npos);
+    CHECK(!p.trace.stubbed && !p.trace.frames);
+  }
+  // Don't reject a valid prefix just because a later instruction cannot decode.
+  file[66] = 0xd2800540;
+  file[67] = 0xffffffff;
+  std::ofstream(game / "exefs" / "main", std::ios::binary)
+      .write((char *)file, sizeof file);
+  {
+    Player p(game, w.root / "data", w.root, w.root / "opcode.json");
+    CHECK(p.step(8) == Result::bad_pc);
+    CHECK(p.state.x[0] == 42 && p.state.pc == p.program.bases.at("main") + 12);
+    CHECK(p.trace.first.find("\"opcode\":4294967295") != std::string::npos);
+  }
 }

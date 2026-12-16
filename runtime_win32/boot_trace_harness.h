@@ -4,7 +4,9 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <set>
 #include <string>
+#include <string_view>
 namespace pc::cpu {
 struct BootOptions {
   std::filesystem::path game, output;
@@ -29,6 +31,9 @@ struct BootTrace {
       guest = prior;
     }
   };
+  std::set<uint64_t> visited;
+  std::map<uint64_t, std::string> presents;
+  void enter(uint64_t pc, uint32_t opcode);
   std::ofstream out;
   std::mutex mutex;
   uint64_t seq = 0;
