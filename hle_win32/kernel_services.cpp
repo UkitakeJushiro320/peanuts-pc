@@ -2,6 +2,34 @@
 #include "runtime.h"
 namespace pc::cpu {
 Result Runtime::kernelCall(Arm64State &s, Memory &m, uint32_t id) {
+  if (id == 0x29) {
+    switch (s.x[1]) {
+    case 2:
+      s.x[1] = aliasBase;
+      break;
+    case 3:
+      s.x[1] = aliasSize;
+      break;
+    case 4:
+      s.x[1] = heapBase;
+      break;
+    case 5:
+      s.x[1] = heapLimit;
+      break;
+    case 14:
+      s.x[1] = stackBase;
+      break;
+    case 15:
+      s.x[1] = stackSize;
+      break;
+    default:
+      return Result::unbound;
+    }
+    if (!s.x[1])
+      return Result::unbound;
+    s.x[0] = 0;
+    return Result::ok;
+  }
   if (id == 0x21)
     return ipc.request(s, m, bridge);
   if (id == 0x1f) {

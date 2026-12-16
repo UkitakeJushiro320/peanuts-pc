@@ -20,5 +20,6 @@ Program link_modules(Memory &, uint64_t, std::vector<Object>,
                      const Overrides &overrides = {});
 Program load_directory(Memory &, uint64_t, const std::filesystem::path &,
                        const Overrides &overrides = {},
-                       const std::filesystem::path &modRoot = {});
+                       const std::filesystem::path &modRoot = {},
+                       const std::filesystem::path &profile = {});
 } // namespace pc::cpu

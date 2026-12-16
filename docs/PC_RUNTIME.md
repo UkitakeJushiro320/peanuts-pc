@@ -22,7 +22,7 @@ On Linux x86-64, CMake builds the CPU and test harness with LZ4; finding the Vul
 
 `--game` searches an extracted directory (or its `exefs` child) for `rtld`, `main`, `subsdk0` through `subsdk9`, and `sdk`, with optional `.nso` suffixes. `main` is required. On Windows, NSP/XCI input uses a separately installed `nximport_cli.exe` next to the player, with the importer’s normal local configuration. The player runs `probe` then `exefs` and reads `nsp-direct.tsv`. ExeFS extraction is separate from the read-only RomFS mount described below. Linux test builds have `pc_headless --game <directory>` for extracted modules. Headless execution ends after 100,000 blocks or an earlier guest exit/fault. The frame counter is not a renderer.
 
-Run from the repository root for `dm/games/<id>/game.tsv`. A 16-hex-digit directory name, `title_id.txt`, or the import manifest selects the profile. Only name, operation mode and application pool size are consumed. The player loads module-specific `<name>.pchtxt` and `<name>.fps.pchtxt` overlays, not arbitrary Python profile rules. `hle.tsv` in ExeFS can override SDK symbols with whitespace-separated `symbol numeric-service-index decimal-command` rows (indices follow `Service` in `abi_bridge_x64.h`). Built-in hooks cover selected operating environment, clock and account exports. The linker resolves MOD0 dynamic symbols and applies RELA/PLT and packed RELR records. It does not provide a complete SDK or constructor/TLS loader.
+Run from the repository root for `dm/games/<id>/game.tsv`. A 16-hex-digit directory name, `title_id.txt`, or the import manifest selects the profile. Windows builds require Python 3.12+ at build time to embed native profile defaults via `dm/peanuts/profile/gen_runtime_profile.py`. The desktop subset includes name, operation mode, FPS limit, app pool, reservation, alias and stack ranges. Code mod directories select the mod memory variant. Passing an ID looks up `PeanutsData/imports/<ID>`; it cannot supply missing game files. The player loads module-specific `<name>.pchtxt` and `<name>.fps.pchtxt` overlays, not arbitrary Python profile rules. `hle.tsv` in ExeFS can override SDK symbols with whitespace-separated `symbol numeric-service-index decimal-command` rows (indices follow `Service` in `abi_bridge_x64.h`). Built-in hooks cover selected operating environment, clock and account exports. The linker resolves MOD0 dynamic symbols and applies RELA/PLT and packed RELR records. It does not provide a complete SDK or constructor/TLS loader.
 
 The player reserves 39 guest address bits with 4 KiB software page permissions, an unmapped stack boundary, and separate host RX blocks. Guest page changes and writable aliases invalidate the cache conservatively at native block boundaries. Guest code must be in the dispatcher's linked range; arbitrary new JIT regions are not dispatched. The snapshot-only path below is still used by the legacy positional module mode.
 
@@ -52,7 +52,18 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-This uses synthetic fixtures under the build directory, not a retail title. The trace options `--stop-on-first-unsupported` and narrowly scoped opt-in `--allow-stub-ipc` are reserved for Step 3, not implemented here.
+This uses synthetic fixtures under the build directory, not a retail title.
+
+## Boot diagnostics
+
+```powershell
+.\peanuts_player_win32.exe --game D:\imports\example --headless --trace-boot --trace-output strict.json
+.\peanuts_player_win32.exe --game D:\imports\example --headless --allow-stub-ipc --trace-output diagnostic.json
+```
+
+`pc_headless` accepts the same tracing options for extracted games. `--trace-boot` defaults to `boot-trace.json`. Use a fresh output path; existing output is overwritten. Treat traces as private: they include IPC payloads and local paths. `--stop-on-first-unsupported` is the default. Diagnostic mode only answers bufferless, non-domain CMIF type 4 command 2 on `apm` and `set:sys` with a zero reply. This is an explicitly synthetic result counted as missing and stubbed, not a service implementation. Other unsupported requests still stop.
+
+`events` are serialized in observation order with monotonic nanoseconds, sequence, host thread and guest TLS/PC when executing. SVC/HLE entry and return are separate events so nested IPC and GPU work retain order. The summary counts dispatched blocks (including the terminating block), requests, created shader modules and successful VI callbacks. Guest stacks use PC, LR and bounded frame-pointer unwinding; optimized code can omit frames. Trace output closes after worker shutdown. The GPU trace describes only the existing channel and presenter: `vi_present` is a frame callback, not proof of a native NVN draw or display scanout. `dmsh_vk` counts cache misses creating modules from existing SPIR-V, not runtime shader translation.
 
 ## Single-module execution contract
 

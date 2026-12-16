@@ -1,4 +1,5 @@
 #include "block_dispatcher.h"
+#include "boot_trace_harness.h"
 #include "guest_vmem.h"
 #ifdef _WIN32
 #include "guest_fault.h"
@@ -54,7 +55,7 @@ void Dispatcher::compile(uint64_t pc) {
 Result Dispatcher::run(Arm64State &s, Memory &m, const Bridge &bridge,
                        uint64_t budget) {
 #ifdef _WIN32
-  GuestFaultScope diagnostics(m.vm,&s.pc);
+  GuestFaultScope diagnostics(m.vm, &s.pc);
 #endif
   static const std::atomic_uint64_t fixed{0};
   Chain chain{budget,
@@ -63,7 +64,10 @@ Result Dispatcher::run(Arm64State &s, Memory &m, const Bridge &bridge,
               slots.data(),
               m.vm ? &m.vm->revision : &fixed,
               0};
+  auto t = BootTrace::current;
   while (chain.remaining) {
+    if (t && t->halted)
+      return Result::unbound;
     try {
       if (m.vm) {
         std::lock_guard guard(m.lock);
@@ -90,9 +94,17 @@ Result Dispatcher::run(Arm64State &s, Memory &m, const Bridge &bridge,
       }
       compile(s.pc);
     } catch (const std::invalid_argument &) {
+      if (t && s.pc >= base && s.pc - base < chain.length)
+        t->stop("opcode", ",\"opcode\":" + num(text[(s.pc - base) / 4]));
       return Result::bad_pc;
     }
+    auto before = chain.remaining;
     auto result = blocks.at(s.pc)->chained(s, m, bridge, &chain);
+    if (t) {
+      t->blocks += before - chain.remaining + (result != Result::ok);
+      if (result == Result::fault || result == Result::bad_pc)
+        t->stop("guest_fault");
+    }
     if (result != Result::ok)
       return result;
   }

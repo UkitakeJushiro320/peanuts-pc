@@ -1,4 +1,5 @@
 #include "runtime_patches.h"
+#include "boot_trace_harness.h"
 #include <algorithm>
 #include <cctype>
 #include <fstream>
@@ -145,6 +146,9 @@ void apply_build_patches(std::span<uint8_t> image,
         if (conflict)
           std::clog << "IPS overlap (last write wins): " << p << '\n';
         writeRecords(image, records);
+        if (auto t = BootTrace::current)
+          t->event("patch", ",\"path\":" + quote(p.string()) +
+                                ",\"records\":" + num(records.size()));
       } catch (const std::invalid_argument &e) {
         throw std::invalid_argument(p.string() + ": " + e.what());
       }

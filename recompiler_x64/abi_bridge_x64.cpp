@@ -1,4 +1,5 @@
 #include "abi_bridge_x64.h"
+#include "boot_trace_harness.h"
 #include "guest_vmem.h"
 namespace pc::cpu {
 uint8_t *Memory::map(uint64_t address, size_t length,
@@ -19,9 +20,17 @@ Result Bridge::invoke(Arm64State &s, Memory &m, unsigned group,
     call = svc[id];
   if (group && group <= hle.size())
     call = hle[group - 1];
-  if (!call)
-    return Result::unbound;
-  s.exclusive_size = 0;
-  return call(s, m, id, user);
+  try {
+    auto t = BootTrace::current;
+    if (t)
+      t->call(group, id, s, false);
+    s.exclusive_size = 0;
+    auto result = call ? call(s, m, id, user) : Result::unbound;
+    if (t)
+      t->call(group, id, s, true, result);
+    return result;
+  } catch (...) {
+    return Result::fault;
+  }
 }
 } // namespace pc::cpu

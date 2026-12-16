@@ -1,4 +1,5 @@
 #include "module_linker.h"
+#include "boot_trace_harness.h"
 #include "guest_vmem.h"
 #include <algorithm>
 #include <cstring>
@@ -41,6 +42,9 @@ struct Dynamic {
   void write(U pos, U v) {
     range(pos, 8);
     memcpy(image.bytes.data() + pos, &v, 8);
+    if (auto t = BootTrace::current; t && t->out.is_open())
+      t->event("relocation", ",\"base\":" + num(base) + ",\"offset\":" +
+                                 num(pos) + ",\"value\":" + num(v));
   }
   Dynamic(Image &im, U at) : image(im), base(at) {
     U mod = read<uint32_t>(4);
@@ -116,7 +120,9 @@ struct Dynamic {
         else if (sym.section)
           value = address(sym);
         else if (idx && (sym.info >> 4) != 2)
-          throw std::runtime_error("unresolved import: " + name);
+          throw std::runtime_error("unresolved R_AARCH64_" + num(type) +
+                                   " at " + num(base + rel.where) + ": " +
+                                   name);
         write(rel.where, value + rel.add);
       }
     }
@@ -158,6 +164,11 @@ Program link_modules(Memory &m, U base, std::vector<Object> objects,
     require(align(im.bytes.size()) <= UINT32_MAX - n &&
             base <= UINT64_MAX - n - align(im.bytes.size()));
     p.bases[o.name] = base + n;
+    if (auto t = BootTrace::current) {
+      t->modules[base + n] = {o.name, im.bytes.size()};
+      t->event("module",
+               ",\"name\":" + quote(o.name) + ",\"base\":" + num(base + n));
+    }
     auto &d = modules.emplace_back(im, base + n);
     n += align(im.bytes.size());
     for (auto &[sym, name] : d.syms) {
@@ -224,6 +235,8 @@ Program link_modules(Memory &m, U base, std::vector<Object> objects,
   U end = n;
   for (auto &[name, h] : bindings) {
     p.symbols[name] = base + end;
+    if (auto t = BootTrace::current)
+      t->symbols[base + end] = name;
     thunks.emplace_back(base + end, h);
     end += 4;
   }
@@ -239,7 +252,8 @@ Program link_modules(Memory &m, U base, std::vector<Object> objects,
   for (auto [pc, h] : thunks)
     dispatch->bind(pc, h.group, h.command);
   auto entry = base + objects.front().image.start;
-  dispatch->compile(entry);
+  if (!BootTrace::current)
+    dispatch->compile(entry);
   for (auto &d : modules)
     for (auto &[sym, name] : d.syms)
       if (sym.section && (sym.info & 15) == 2 && (sym.info >> 4) &&
@@ -274,12 +288,17 @@ Program link_modules(Memory &m, U base, std::vector<Object> objects,
 }
 Program load_directory(Memory &m, U base, const std::filesystem::path &root,
                        const Overrides &overrides,
-                       const std::filesystem::path &modRoot) {
+                       const std::filesystem::path &modRoot,
+                       const std::filesystem::path &profile) {
   std::vector<Object> objects;
   auto dir =
       std::filesystem::is_directory(root / "exefs") ? root / "exefs" : root;
   std::vector<std::filesystem::path> roots{dir,
                                            dir.parent_path() / "exefs_patches"};
+  if (!profile.empty()) {
+    roots.push_back(profile / "exefs");
+    roots.push_back(profile / "exefs_patches");
+  }
   if (!modRoot.empty()) {
     roots.push_back(modRoot / "exefs");
     roots.push_back(modRoot / "exefs_patches");
@@ -301,6 +320,13 @@ Program load_directory(Memory &m, U base, const std::filesystem::path &root,
     o.patchRoots = roots;
     std::string mods, fps;
     auto mp = dir / (name + ".pchtxt"), fp = dir / (name + ".fps.pchtxt");
+    for (auto &folder : roots)
+      if (folder.filename() != "exefs_patches") {
+        if (exists(folder / mp.filename()))
+          mp = folder / mp.filename();
+        if (exists(folder / fp.filename()))
+          fp = folder / fp.filename();
+      }
     if (exists(mp))
       o.patches = mods = read(mp);
     if (exists(fp))
@@ -308,6 +334,11 @@ Program load_directory(Memory &m, U base, const std::filesystem::path &root,
     objects.push_back(
         {name,
          unpack({(const uint8_t *)bytes.data(), bytes.size()}, o, 1ull << 30)});
+    if (auto t = BootTrace::current) {
+      for (auto &path : {mp, fp})
+        if (exists(path))
+          t->event("patch", ",\"path\":" + quote(path.string()));
+    }
   }
   return link_modules(m, base, std::move(objects), overrides);
 }

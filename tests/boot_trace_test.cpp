@@ -1,0 +1,53 @@
+#include "fs_fixture.h"
+#include "player.h"
+using namespace pc::cpu;
+int main() {
+  Workspace w("pc-trace-");
+  auto game = w.root / "0100000000000001";
+  fs::create_directories(game / "exefs");
+  std::ofstream(game / "game.tsv")
+      << "title_id\t0100000000000001\nfps_limit\t30\n";
+  uint32_t file[0x1100 / 4]{};
+  file[0] = 0x304f534e;
+  file[4] = 256;
+  file[6] = 4096;
+  file[8] = file[12] = 0x1100;
+  file[9] = file[13] = 4096;
+  file[64] = 0x14000002;
+  file[66] = 0xd4000421;
+  file[67] = 0xd40000e1;
+  for (auto name : {"main", "sdk"})
+    std::ofstream(game / "exefs" / name, std::ios::binary)
+        .write((char *)file, sizeof file);
+  char exe[] = "pc_headless", flag[] = "--allow-stub-ipc", input[] = "--game",
+       id[] = "0100000000000001";
+  char *args[] = {exe, input, id, flag};
+  for (bool allow : {false, true}) {
+    auto path = w.root / "trace.json";
+    {
+      BootOptions options(allow ? 4 : 3, args);
+      Player p(game, w.root / "data", w.root, path, options.allow);
+      CHECK(p.runtime.fpsLimit == 30);
+      uint32_t data[64]{};
+      data[0] = 4;
+      data[1] = 6;
+      data[4] = 0x49434653;
+      data[6] = 2;
+      memcpy(p.memory.map(p.state.tpidrro_el0, sizeof data, 2), data,
+             sizeof data);
+      p.state.x[0] = p.runtime.ipc.connect("apm");
+      auto r = p.step(8);
+      CHECK(r == (allow ? Result::stopped : Result::unbound));
+      CHECK(p.trace.missing == 1 && p.trace.stubbed == unsigned(allow));
+    }
+    std::ifstream f(path);
+    std::string text(std::istreambuf_iterator<char>(f), {});
+    auto mainPos = text.find("\"main\""), sdk = text.find("\"sdk\""),
+         svc = text.find("\"svc_id\":33"),
+         ipc = text.find("\"service\":\"apm\""),
+         last = text.find(allow ? "\"ipc_stub\"" : "\"blocker\"");
+    CHECK(mainPos < sdk && sdk < svc && svc < ipc && ipc < last &&
+          last < text.find("\"summary\"") && text.ends_with("}}\n"));
+    CHECK((text.find("\"svc_id\":7") != text.npos) == allow);
+  }
+}

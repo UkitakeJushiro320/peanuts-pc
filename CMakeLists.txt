@@ -13,6 +13,9 @@ set(desktop_sources main.cpp hle_win32/desktop.cpp graphics_win32/vk_surface_win
   platform_win32/win32_paths.cpp platform_win32/win32_audio.cpp)
 add_custom_target(pc_sources SOURCES ${desktop_sources})
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64)$" OR WIN32)
+  add_library(boot_trace STATIC runtime_win32/boot_trace_harness.cpp)
+  target_include_directories(boot_trace PUBLIC runtime_win32 recompiler_x64)
+  target_compile_features(boot_trace PUBLIC cxx_std_20)
   add_library(recompiler_x64 STATIC recompiler_x64/aot_emitter_x64.cpp
     recompiler_x64/abi_bridge_x64.cpp recompiler_x64/block_dispatcher.cpp
     graphics_win32/nvn_vulkan_bridge.cpp platform_win32/guest_vmem.cpp
@@ -20,6 +23,22 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64)$" OR WIN32)
     recompiler_x64/guest_loader.cpp hle_win32/runtime.cpp hle_win32/romfs_mount.cpp
     hle_win32/filesystem_service.cpp hle_win32/player.cpp hle_win32/ipc_dispatcher.cpp
     hle_win32/kernel_services.cpp dm/peanuts/reuse/x64_block.cpp)
+  if(WIN32)
+    find_package(Python3 3.12 REQUIRED COMPONENTS Interpreter)
+  else()
+    find_package(Python3 3.12 QUIET COMPONENTS Interpreter)
+  endif()
+  if(Python3_Interpreter_FOUND)
+    file(GLOB profile_inputs CONFIGURE_DEPENDS dm/games/*/game.tsv)
+    set(registry "${CMAKE_CURRENT_BINARY_DIR}/pc_profiles.inc")
+    add_custom_command(OUTPUT "${registry}"
+      COMMAND Python3::Interpreter -X utf8 -B "${CMAKE_CURRENT_SOURCE_DIR}/scripts/pc_profiles.py" "${registry}"
+      DEPENDS scripts/pc_profiles.py dm/games/game.py dm/peanuts/profile/gen_runtime_profile.py
+              dm/peanuts/profile/mod_memory.tsv ${profile_inputs} VERBATIM)
+    target_sources(recompiler_x64 PRIVATE "${registry}")
+    target_include_directories(recompiler_x64 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    target_compile_definitions(recompiler_x64 PRIVATE PC_NATIVE_REGISTRY)
+  endif()
   target_include_directories(recompiler_x64 PUBLIC recompiler_x64 platform_win32 graphics_win32)
   target_compile_features(recompiler_x64 PUBLIC cxx_std_20)
   if(WIN32)
@@ -27,7 +46,7 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64)$" OR WIN32)
     target_link_libraries(recompiler_x64 PRIVATE synchronization)
   endif()
   find_package(Threads REQUIRED)
-  target_link_libraries(recompiler_x64 PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
+  target_link_libraries(recompiler_x64 PUBLIC boot_trace Threads::Threads ${CMAKE_DL_LIBS})
   target_include_directories(recompiler_x64 PUBLIC hle_win32)
   if(WIN32)
     find_package(lz4 CONFIG REQUIRED)
@@ -54,7 +73,7 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64)$" OR WIN32)
   endif()
   add_executable(pc_headless tests/headless.cpp)
   target_link_libraries(pc_headless PRIVATE recompiler_x64)
-  foreach(test linked_runtime_test extended_cpu_test windows_abi_test windows_vmem_test
+  foreach(test boot_trace_test linked_runtime_test extended_cpu_test windows_abi_test windows_vmem_test
           ips_patch_test romfs_mount_test filesystem_service_test patched_module_test)
     add_executable(${test} tests/${test}.cpp)
     target_link_libraries(${test} PRIVATE recompiler_x64)
@@ -74,6 +93,7 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64)$" OR WIN32)
   add_test(NAME runtime_integration COMMAND runtime_integration_test)
   if(WIN32 OR PC_VULKAN)
     add_library(pc_presenter graphics_win32/presenter.cpp dm/gfx/vk_android/vka_shlib.c)
+    target_link_libraries(pc_presenter PRIVATE boot_trace)
     target_compile_features(pc_presenter PRIVATE c_std_17)
     target_include_directories(pc_presenter PUBLIC graphics_win32)
     target_compile_features(pc_presenter PUBLIC cxx_std_20)

@@ -1,3 +1,4 @@
+#include "boot_trace_harness.h"
 #include "presenter.h"
 #include "../dm/gfx/nvn/dmsh_chain.h"
 #include "../dm/gfx/nvn/dmsh_chain_vk.h"
@@ -294,5 +295,10 @@ VkShaderModule pc::Presenter::shader(uint64_t key, int variant) {
   VkShaderModule module{};
   vk(vkCreateShaderModule(p->device, &info, nullptr, &module));
   p->shaders.emplace(stamp, module);
+  if (auto t = pc::cpu::BootTrace::current) {
+    ++t->shaders;
+    t->event("dmsh_vk", ",\"hash\":" + pc::cpu::num(stamp.first) +
+                            ",\"key\":" + pc::cpu::num(key));
+  }
   return module;
 }

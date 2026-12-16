@@ -1,10 +1,13 @@
+#include "boot_trace_harness.h"
 #include "player.h"
 #include <iostream>
 int main(int argc, char **argv) {
   try {
-    if (argc != 3 || std::string_view(argv[1]) != "--game")
-      throw std::invalid_argument("--game <exefs directory>");
-    pc::cpu::Player p(argv[2], "PeanutsData", "dm/games");
+    pc::cpu::BootOptions options(argc, argv);
+    if (options.game.empty())
+      throw std::invalid_argument("expected --game");
+    pc::cpu::Player p(options.game, "PeanutsData", "dm/games", options.output,
+                      options.allow);
     size_t frames = 0;
     p.runtime.present = [&](auto, unsigned, unsigned) { ++frames; };
     auto status = p.step(100000);

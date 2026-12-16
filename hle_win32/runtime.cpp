@@ -1,5 +1,6 @@
 #include "runtime.h"
 #include "../dm/host/fps_pace.h"
+#include "boot_trace_harness.h"
 #include "guest_vmem.h"
 #include <algorithm>
 #include <chrono>
@@ -86,7 +87,7 @@ Result Runtime::control(Arm64State &s, Memory &m, uint32_t id) {
     t->state.x[0] = x[2];
     t->state.sp = x[3];
     if (m.vm) {
-      auto tls = 0x1000100000ull + uint64_t(threads.size()) * 4096;
+      auto tls = tlsBase + uint64_t(threads.size()) * 4096;
       if (!m.vm->commit(tls, 4096))
         return Result::fault;
       t->state.tpidrro_el0 = t->state.tpidr_el0 = tls;
@@ -205,8 +206,8 @@ Runtime::Runtime(std::filesystem::path dir) : root(std::move(dir)) {
   std::filesystem::create_directories(root / "romfs");
   files.saveRoot(root / "save");
   bridge.user = this;
-  for (auto id : {1,  2,    4,    5,    0x1f, 0x21, 7,    8,    9,  10,
-                  11, 0x11, 0x12, 0x16, 0x17, 0x18, 0x1a, 0x1b, 30, 0x45})
+  for (auto id : {1,    2,    4,    5,    0x1f, 0x21, 7,    8,  9,    10,  11,
+                  0x11, 0x12, 0x16, 0x17, 0x18, 0x1a, 0x1b, 30, 0x29, 0x45})
     bridge.svc[id] = svc;
   bridge.hle = {call<Service::fs>,     call<Service::hid>,
                 call<Service::nvdrv>,  call<Service::audio>,
@@ -363,6 +364,11 @@ Result PC_ABI Runtime::call(Arm64State &s, Memory &m, uint32_t cmd,
           std::this_thread::sleep_for(nanoseconds(wake - now));
       }
       r.present(r.frame, r.width, r.height);
+      if (auto t = BootTrace::current) {
+        ++t->frames;
+        t->event("vi_present",
+                 ",\"width\":" + num(r.width) + ",\"height\":" + num(r.height));
+      }
       x[0] = 0;
       return Result::ok;
     }

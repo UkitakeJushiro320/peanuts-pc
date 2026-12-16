@@ -1,3 +1,4 @@
+#include "boot_trace_harness.h"
 #include "desktop.h"
 #include "platform_win32/platform.hpp"
 #include "player.h"
@@ -29,19 +30,13 @@ int main(int argc, char **argv) {
   bool headless = false;
   try {
     auto root = pc::data_directory();
-    std::string game;
-    for (int i = 1; i < argc; i++) {
-      std::string arg = argv[i];
-      if (arg == "--headless")
-        headless = true;
-      else if (arg == "--game" && i + 1 < argc)
-        game = argv[++i];
-      else if (arg.starts_with("--"))
-        throw std::invalid_argument("expected --game <path> [--headless]");
-    }
+    pc::cpu::BootOptions options(argc, argv);
+    headless = options.headless;
+    auto game = options.game;
     std::unique_ptr<pc::cpu::Player> player;
     if (!game.empty())
-      player = std::make_unique<pc::cpu::Player>(game, root, "dm/games");
+      player = std::make_unique<pc::cpu::Player>(game, root, "dm/games",
+                                                 options.output, options.allow);
     if (headless) {
       if (!player)
         throw std::invalid_argument("--game is required");

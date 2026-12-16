@@ -1,4 +1,5 @@
 #include "ipc_dispatcher.h"
+#include "boot_trace_harness.h"
 #include <algorithm>
 #include <chrono>
 #include <cstring>
@@ -124,6 +125,28 @@ Result Ipc::request(Arm64State &s, Memory &m, const Bridge &bridge) {
       return Result::fault;
     name = session.objects.at(msg.object);
   }
+  auto t = BootTrace::current;
+  auto identity = ",\"service\":" + quote(name) +
+                  ",\"command\":" + num(msg.command) +
+                  ",\"session\":" + num(s.x[0]);
+  if (t && t->out.is_open()) {
+    auto fields =
+        identity + ",\"object\":" + num(msg.object) + ",\"buffers\":[";
+    for (auto b : msg.buffers) {
+      if (fields.back() != '[')
+        fields += ',';
+      fields += "{\"type\":" + quote(std::string(1, b.type)) +
+                ",\"address\":" + num(b.address) + ",\"size\":" + num(b.size) +
+                "}";
+    }
+    fields += "],\"payload\":[";
+    for (auto w : msg.payload) {
+      if (fields.back() != '[')
+        fields += ',';
+      fields += num(w);
+    }
+    t->event("ipc", fields + "]");
+  }
   if (msg.domainOp == 2)
     session.objects.erase(msg.object);
   else if (msg.type == 5 || msg.type == 7) {
@@ -142,6 +165,8 @@ Result Ipc::request(Arm64State &s, Memory &m, const Bridge &bridge) {
       check(msg.payload.size() >= 2);
       char text[9]{};
       memcpy(text, msg.payload.data(), 8);
+      if (t)
+        t->event("sm:GetService", ",\"interface\":" + quote(text));
       if (!services.contains(text) && !systemService(text))
         status = 0x415;
       else if (domain) {
@@ -214,11 +239,34 @@ Result Ipc::request(Arm64State &s, Memory &m, const Bridge &bridge) {
       call.x[1] = b.size;
     }
     auto result = bridge.invoke(call, m, unsigned(group) + 1, msg.command);
-    if (result != Result::ok)
-      status = 0xf601;
-    else
+    if (result != Result::ok) {
+      if (t) {
+        ++t->missing;
+        t->event("ipc_failure", identity);
+      }
+      return result;
+    } else
       value = call.x[0];
   }
+  if (status) {
+    if (t)
+      ++t->missing;
+    bool stub = t && t->allow && status == 0xf601 &&
+                (name == "apm" || name == "set:sys") && msg.buffers.empty() &&
+                !msg.domainOp && msg.type == 4 && msg.command == 2;
+    if (!stub) {
+      if (t)
+        t->stop("ipc", identity + ",\"status\":" + num(status));
+      return Result::unbound;
+    }
+    ++t->stubbed;
+    t->event("ipc_stub", identity);
+    status = 0;
+  } else if (t)
+    ++t->handled;
+  if (t)
+    t->event("ipc_return", identity + ",\"handle\":" + num(handle) +
+                               ",\"value\":" + num(value));
   data.fill(0);
   size_t p = 2;
   if (handle) {

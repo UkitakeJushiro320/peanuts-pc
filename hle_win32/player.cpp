@@ -65,9 +65,13 @@ std::string title(std::string value) {
   return value;
 }
 } // namespace
-Player::Player(fs::path game, const fs::path &data, const fs::path &profiles)
-    : runtime(data) {
+Player::Player(fs::path game, const fs::path &data, const fs::path &profiles,
+               const fs::path &output, bool allow)
+    : trace(output, allow), runtime(data) {
+  BootTrace::Scope boot(&trace);
   std::string id = title(game.filename().string());
+  if (!id.empty() && !exists(game))
+    game = data / "imports" / id;
   if (!fs::is_directory(game)) {
 #ifdef _WIN32
     auto file = L"\"" + fs::absolute(game).wstring() + L"\"";
@@ -123,8 +127,34 @@ Player::Player(fs::path game, const fs::path &data, const fs::path &profiles)
     tid >> v;
     id = title(v);
   }
+  uint64_t reserve = 0, alias = 0, stack = 0;
   uint64_t heap = 0x10000000;
   name = game.filename().string();
+  bool modded =
+      !id.empty() && (is_directory(data / "mods" / id / "exefs") ||
+                      is_directory(data / "mods" / id / "exefs_patches"));
+#ifdef PC_NATIVE_REGISTRY
+  struct Profile {
+    const char *id, *name;
+    bool modded;
+    uint64_t reserve, alias, stack, heap;
+    uint32_t fps, mode;
+  };
+  static constexpr Profile registry[] = {
+#include "pc_profiles.inc"
+  };
+  for (auto &p : registry)
+    if (id == p.id && modded == p.modded) {
+      name = p.name;
+      reserve = p.reserve;
+      alias = p.alias;
+      stack = p.stack;
+      heap = p.heap;
+      runtime.fpsLimit = p.fps;
+      runtime.operationMode = p.mode;
+      break;
+    }
+#endif
   if (!id.empty()) {
     std::ifstream profile(profiles / id / "game.tsv");
     std::string line;
@@ -137,12 +167,43 @@ Player::Player(fs::path game, const fs::path &data, const fs::path &profiles)
         name = v;
       else if (k == "op_mode")
         runtime.operationMode = (v == "handheld" || v == "0") ? 0 : 1;
+      else if (k == "fps_limit")
+        runtime.fpsLimit = std::stoul(v);
+      else if (k == "mem_reserve")
+        reserve = std::stoull(v, nullptr, 0);
+      else if (k == "mem_stack")
+        stack = std::stoull(v, nullptr, 0);
+      else if (k == "mem_alias")
+        alias = std::stoull(v, nullptr, 0);
       else if (k == "app_pool")
         heap = std::stoull(v, nullptr, 0);
       else if (k == "title_id" && title(v) != id)
         throw std::runtime_error("profile mismatch");
     }
   }
+  if (modded) {
+    std::ifstream overrides(profiles.parent_path() /
+                            "peanuts/profile/mod_memory.tsv");
+    std::string line;
+    while (std::getline(overrides, line)) {
+      std::istringstream row(line);
+      std::string tid, k, v;
+      if (row >> tid >> k >> v && tid == id) {
+        auto n = std::stoull(v, nullptr, 0);
+        if (k == "app_pool")
+          heap = n;
+        if (k == "mem_alias")
+          alias = n;
+        if (k == "mem_reserve")
+          reserve = n;
+      }
+    }
+  }
+  trace.event("profile",
+              ",\"title_id\":" + quote(id) +
+                  ",\"fps\":" + num(runtime.fpsLimit) +
+                  ",\"app_pool\":" + num(heap) + ",\"alias\":" + num(alias) +
+                  ",\"reserve\":" + num(reserve) + ",\"stack\":" + num(stack));
   if (heap > 0x100000000ull)
     throw std::runtime_error("invalid app pool");
   Overrides hooks;
@@ -175,17 +236,36 @@ Player::Player(fs::path game, const fs::path &data, const fs::path &profiles)
     rom.direct("nsp:" + baseDump +
                (updateDump.empty() ? "" : "|" + updateDump));
   memory.vm = &vm;
-  program = load_directory(memory, memory.base, directory, hooks, modRoot);
+  trace.memory = &memory;
+  try {
+    program = load_directory(memory, memory.base, directory, hooks, modRoot,
+                             id.empty() ? fs::path{} : profiles / id);
+  } catch (const std::exception &e) {
+    trace.stop("loader", ",\"error\":" + quote(e.what()));
+    throw;
+  }
   state.pc = program.module.entry;
   runtime.heapBase = memory.base + program.module.extent;
   runtime.heapLimit = heap;
   state.sp = 0x1000000000ull;
+  if (reserve && stack) {
+    if (reserve > (1ull << 38) || alias > reserve || stack > reserve - alias ||
+        stack < 0x200000 || (reserve | alias | stack) % 4096)
+      throw std::invalid_argument("profile layout");
+    runtime.aliasBase = state.sp;
+    runtime.aliasSize = alias;
+    runtime.stackBase = state.sp + reserve - stack;
+    runtime.stackSize = stack;
+    state.sp += reserve;
+  }
+  runtime.tlsBase = state.sp + 0x100000;
   state.tpidrro_el0 = state.sp + 4096;
   state.tpidr_el0 = state.tpidrro_el0;
   if (!vm.commit(state.sp - 0x200000, 0x200000) ||
       !vm.commit(state.tpidrro_el0, 4096))
     throw std::bad_alloc();
   runtime.execute = [this](Arm64State &s, std::stop_token stop) {
+    BootTrace::Scope scope(&trace, &s);
     auto d = program.module.dispatch->fork();
     while (!stop.stop_requested() && runtime.active) {
       auto result = d->run(s, memory, runtime.bridge, 4096);
@@ -197,6 +277,13 @@ Player::Player(fs::path game, const fs::path &data, const fs::path &profiles)
   };
 }
 Result Player::step(uint64_t budget) {
-  return program.module.dispatch->run(state, memory, runtime.bridge, budget);
+  BootTrace::Scope scope(&trace, &state);
+  auto result =
+      program.module.dispatch->run(state, memory, runtime.bridge, budget);
+  if (result == Result::bad_pc || result == Result::fault)
+    trace.stop("guest_fault");
+  if (trace.halted && result == Result::budget)
+    return Result::unbound;
+  return result;
 }
 } // namespace pc::cpu

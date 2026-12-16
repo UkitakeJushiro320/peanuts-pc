@@ -1,4 +1,5 @@
 #include "nvn_vulkan_bridge.h"
+#include "boot_trace_harness.h"
 #include <cstring>
 namespace pc::cpu {
 // Inline linear colour target path. Refuse draw methods rather than presenting
@@ -6,6 +7,9 @@ namespace pc::cpu {
 Result Channel::submit(Arm64State &s, Memory &m, const Bridge &bridge,
                        uint32_t cmd) {
   std::lock_guard guard(mutex);
+  auto t = BootTrace::current;
+  if (t)
+    t->event("ioctl", ",\"id\":" + num(cmd));
   auto x = s.x;
   std::unique_lock memory(m.lock);
   switch (cmd & 0xffff) {
@@ -57,21 +61,37 @@ Result Channel::submit(Arm64State &s, Memory &m, const Bridge &bridge,
     auto p = m.map(address, count * 4);
     if (!p)
       return Result::fault;
+    if (t)
+      t->event("gpfifo",
+               ",\"address\":" + num(address) + ",\"words\":" + num(count));
     for (size_t k = 0; k < count;) {
       auto h = read(p + 4 * k++);
       if (!h)
         continue;
       unsigned mode = h >> 29, method = h & 8191, n = h >> 16 & 8191;
-      if (mode != 1 && mode != 3 && mode != 5)
+      auto location = [&] {
+        return ",\"subchannel\":" + num(h >> 13 & 7) +
+               ",\"method\":" + num(method) +
+               ",\"byte_offset\":" + num(method * 4) + ",\"header\":" + num(h);
+      };
+      if (mode != 1 && mode != 3 && mode != 5) {
+        if (t)
+          t->stop("gpu_packet", location());
         return Result::unbound;
+      }
       if (n > count - k)
         return Result::fault;
       for (unsigned l = 0; l < n; l++) {
         auto value = read(p + 4 * k++);
+        if (t && t->out.is_open())
+          t->event("method", location() + ",\"value\":" + num(value));
         if (method >= 0x200 && method < 0x204)
           regs[method - 0x200] = value;
-        else if (method != 0)
+        else if (method != 0) {
+          if (t)
+            t->stop("gpu_method", location());
           return Result::unbound;
+        }
         if (mode == 1 || (mode == 5 && !l))
           ++method;
       }

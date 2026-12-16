@@ -1024,7 +1024,15 @@ Block::Block(U start, std::span<const W> words, U base,
     throw std::invalid_argument("bad block");
   Emitter e;
   for (size_t j = 0; j < words.size(); ++j) {
-    auto fn = decode(words[j]);
+    Step fn;
+    try {
+      fn = decode(words[j]);
+    } catch (const std::invalid_argument &) {
+      // Execute the valid prefix before reporting the faulting instruction.
+      if (!j || slots.empty())
+        throw;
+      break;
+    }
     if ((!fn || fn == step<svc>) && j + 1 != words.size())
       throw std::invalid_argument("split block at control transfer");
     if (!fn)

@@ -47,6 +47,8 @@ public:
   Ipc ipc;
   Bridge bridge;
   uint32_t fpsLimit{}, operationMode = 1;
+  uint64_t aliasBase{}, aliasSize{}, stackBase{}, stackSize{},
+      tlsBase = 0x1000100000ull;
   uint64_t heapBase{}, heapLimit{};
   std::function<void(Arm64State &, std::stop_token)> execute;
   std::function<void(uint64_t, int)> shader;
