@@ -1,5 +1,5 @@
 {
   "name": "peanuts-pc",
   "version-string": "0.1.0",
-  "dependencies": ["sdl2", "vulkan", {"name":"capstone", "features":["arm64", "x86"]}, "lz4", "zlib", "zstd"]
+  "dependencies": [{"name":"sdl2", "features":["vulkan"]}, "vulkan", {"name":"capstone", "features":["arm64", "x86"]}, "lz4", "zlib", "zstd"]
 }

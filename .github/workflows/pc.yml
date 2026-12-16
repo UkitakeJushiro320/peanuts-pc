@@ -17,6 +17,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      # Manifest mode installs sdl2[vulkan]:x64-windows from vcpkg.json.
       - run: cmake -B build -G "Visual Studio 17 2022" -A x64 -T ${{ matrix.toolset }} -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows
       - name: Build Windows targets
         shell: pwsh
@@ -32,9 +33,14 @@ jobs:
       - name: Run Windows tests
         shell: pwsh
         run: |
+          if (!(Test-Path build/Release/SDL2.dll)) { throw 'Missing app-local SDL2.dll' }
+          # Hosted runners lack a physical GPU. Use installed Chrome's SwiftShader ICD.
+          $icd = Get-ChildItem "$env:ProgramFiles/Google/Chrome/Application/*/vk_swiftshader_icd.json" | Select-Object -First 1
+          if ($icd) { $env:VK_DRIVER_FILES = $icd.FullName }
           ctest --test-dir build -C Release --output-on-failure
           $status = $LASTEXITCODE
           if ($status -ne 0) {
+            Select-String -Path build/Testing/Temporary/LastTest.log -Pattern "SDL_Vulkan_LoadLibrary" | ForEach-Object { Write-Output "::error::$($_.Line)" }
             Get-Content build/Testing/Temporary/LastTestsFailed.log | ForEach-Object { Write-Output "::error::Failed test $_" }
           }
           exit $status

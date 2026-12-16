@@ -1,8 +1,15 @@
 #include "win32_compat.h"
 #include <SDL.h>
 #include <SDL_syswm.h>
+#include <SDL_vulkan.h>
+#include <string>
 #include <vulkan/vulkan.h>
 #include <stdexcept>
+
+void load_sdl_vulkan() {
+    if (SDL_Vulkan_LoadLibrary(nullptr) != 0)
+        throw std::runtime_error(std::string("SDL_Vulkan_LoadLibrary: ") + SDL_GetError());
+}
 
 VkSurfaceKHR create_surface(VkInstance instance, SDL_Window* window) {
     SDL_SysWMinfo info{};

@@ -152,3 +152,6 @@ target_compile_features(PeanutsPC PRIVATE cxx_std_20)
 target_compile_definitions(PeanutsPC PRIVATE SDL_MAIN_HANDLED VK_USE_PLATFORM_WIN32_KHR)
 target_link_libraries(PeanutsPC PRIVATE pc_presenter recompiler_x64 SDL2::SDL2 Vulkan::Vulkan ${capstone_target}
   lz4::lz4 ZLIB::ZLIB ${zstd_target} synchronization ole32 uuid ws2_32)
+
+add_test(NAME sdl_vulkan_loader COMMAND PeanutsPC --check-sdl-vulkan)
+set_tests_properties(sdl_vulkan_loader PROPERTIES TIMEOUT 30)

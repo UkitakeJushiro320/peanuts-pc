@@ -3,13 +3,17 @@
 #include "platform_win32/platform.hpp"
 #include "player.h"
 #include <SDL.h>
+#include <SDL_vulkan.h>
+#include <string_view>
 #include <iostream>
 #include <stdexcept>
 #include <vulkan/vulkan.h>
 
+void load_sdl_vulkan();
 VkSurfaceKHR create_surface(VkInstance, SDL_Window *);
 
 struct Desktop {
+  bool loaded = false;
   SDL_Window *window{};
   VkInstance instance{};
   VkSurfaceKHR surface{};
@@ -20,6 +24,8 @@ struct Desktop {
       vkDestroyInstance(instance, nullptr);
     if (window)
       SDL_DestroyWindow(window);
+    if (loaded)
+      SDL_Vulkan_UnloadLibrary();
     SDL_Quit();
   }
 };
@@ -28,7 +34,19 @@ int main(int argc, char **argv) {
   SDL_SetMainReady();
   Desktop desktop;
   bool headless = false;
+  const bool check = argc == 2 && std::string_view(argv[1]) == "--check-sdl-vulkan";
   try {
+    if (check) {
+      if (SDL_Init(SDL_INIT_VIDEO) != 0)
+        throw std::runtime_error(SDL_GetError());
+      load_sdl_vulkan();
+      desktop.loaded = true;
+      desktop.window = SDL_CreateWindow("Vulkan probe", 0, 0, 64, 64,
+                                        SDL_WINDOW_HIDDEN | SDL_WINDOW_VULKAN);
+      if (!desktop.window || !SDL_Vulkan_GetVkGetInstanceProcAddr())
+        throw std::runtime_error(SDL_GetError());
+      return 0;
+    }
     auto root = pc::data_directory();
     pc::cpu::BootOptions options(argc, argv);
     headless = options.headless;
@@ -50,6 +68,8 @@ int main(int argc, char **argv) {
     }
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0)
       throw std::runtime_error(SDL_GetError());
+    load_sdl_vulkan();
+    desktop.loaded = true;
     desktop.window = SDL_CreateWindow("Peanuts PC", SDL_WINDOWPOS_CENTERED,
                                       SDL_WINDOWPOS_CENTERED, 1280, 720,
                                       SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
@@ -72,8 +92,8 @@ int main(int argc, char **argv) {
                      desktop.window, std::move(player));
     return 0;
   } catch (const std::exception &error) {
-    if (headless) {
-      std::cerr << error.what() << '\n';
+    std::cerr << error.what() << '\n';
+    if (headless || check) {
       return 1;
     }
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Peanuts PC", error.what(),
