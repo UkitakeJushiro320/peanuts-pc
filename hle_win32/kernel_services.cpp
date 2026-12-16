@@ -1,0 +1,41 @@
+#include "guest_vmem.h"
+#include "runtime.h"
+namespace pc::cpu {
+Result Runtime::kernelCall(Arm64State &s, Memory &m, uint32_t id) {
+  if (id == 0x21)
+    return ipc.request(s, m, bridge);
+  if (id == 0x1f) {
+    std::string name;
+    {
+      std::lock_guard guard(m.lock);
+      for (unsigned i = 0; i < 12; i++) {
+        auto p = m.map(s.x[1] + i, 1);
+        if (!p)
+          return Result::fault;
+        if (!*p)
+          break;
+        name += char(*p);
+      }
+    }
+    s.x[1] = ipc.connect(name);
+    s.x[0] = s.x[1] ? 0 : 0xf601;
+    return Result::ok;
+  }
+  if (id == 0x16 && ipc.close(uint32_t(s.x[0]))) {
+    s.x[0] = 0;
+    return Result::ok;
+  }
+  if (id == 2 || id == 4 || id == 5) {
+    if (!m.vm)
+      return Result::unbound;
+    std::lock_guard guard(m.lock);
+    auto x = s.x;
+    bool ok = id == 2   ? m.vm->protect(x[0], x[1], unsigned(x[2]))
+              : id == 4 ? m.vm->mirror(x[0], x[1], x[2])
+                        : m.vm->unmirror(x[0], x[1], x[2]);
+    s.x[0] = ok ? 0 : 0xd401;
+    return Result::ok;
+  }
+  return control(s, m, id);
+}
+} // namespace pc::cpu

@@ -6,9 +6,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include "../../../platform_win32/win32_compat.h"
+#define strtok_r strtok_s
+#else
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 // zstd's decompressor (dm/third_party/zstd/zstddeclib.c, linked beside this file): the two calls used
 size_t ZSTD_decompress(void *dst, size_t dst_cap, const void *src, size_t src_size);
@@ -66,6 +71,20 @@ int vka_shlib_check(vka_shlib *L, const void *base, size_t size, const char *cha
 
 int vka_shlib_open(vka_shlib *L, const char *path, const char *chain, const char *vk_chain, const char *game, const char *abi, char *err, size_t errn) {
     memset(L, 0, sizeof *L);
+#ifdef _WIN32
+    HANDLE file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE) return fail(err, errn, "cannot open %s", path);
+    LARGE_INTEGER length;
+    HANDLE mapping = NULL;
+    if (GetFileSizeEx(file, &length) && length.QuadPart >= (LONGLONG)sizeof(dmsh_vk_header))
+        mapping = CreateFileMappingW(file, NULL, PAGE_READONLY, 0, 0, NULL);
+    CloseHandle(file);
+    if (!mapping) return fail(err, errn, "%s: file mapping failed", path);
+    void *p = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0);
+    CloseHandle(mapping);
+    if (!p) return fail(err, errn, "%s: map view failed", path);
+    if (!vka_shlib_check(L, p, (size_t)length.QuadPart, chain, vk_chain, game, abi, err, errn)) { UnmapViewOfFile(p); return 0; }
+#else
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return fail(err, errn, "cannot open %s", path);
     struct stat st;
@@ -74,11 +93,16 @@ int vka_shlib_open(vka_shlib *L, const char *path, const char *chain, const char
     close(fd);
     if (p == MAP_FAILED) return fail(err, errn, "%s: mmap failed", path);
     if (!vka_shlib_check(L, p, (size_t)st.st_size, chain, vk_chain, game, abi, err, errn)) { munmap(p, (size_t)st.st_size); return 0; }
+#endif
     L->mapped = 1;
     return 1;
 }
 void vka_shlib_close(vka_shlib *L) {
+#ifdef _WIN32
+    if (L->mapped && L->base) UnmapViewOfFile(L->base);
+#else
     if (L->mapped && L->base) munmap((void *)L->base, L->size);
+#endif
     memset(L, 0, sizeof *L);
 }
 
