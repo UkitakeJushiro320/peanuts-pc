@@ -83,8 +83,9 @@ struct Canvas {
   Canvas(Presenter &d, SDL_Window *w) : display(d), window(w) {
     pixels.reset(SDL_CreateRGBSurfaceWithFormat(0, 1280, 720, 32,
                                                 SDL_PIXELFORMAT_RGBA32));
-    if (!pixels ||
-        !(renderer.reset(SDL_CreateSoftwareRenderer(pixels.get())), renderer))
+    if (pixels)
+      renderer.reset(SDL_CreateSoftwareRenderer(pixels.get()));
+    if (!renderer)
       throw std::runtime_error(SDL_GetError());
     ui::CreateContext();
     auto &io = ui::GetIO();
@@ -197,9 +198,11 @@ void launcher(Presenter &display, SDL_Window *window, const fs::path &root,
       fps = std::clamp(state.value("fps", 0), 0, 4);
   bool diagnostic = options.allow, quit = false, trace = options.trace;
   int page = 0;
-  fs::path pending = options.game, log;
+  fs::path pending = smoke ? fs::path{} : options.game, log;
+  bool injected = false;
   std::string message, report;
-  std::atomic<int> stage{};
+  cpu::BootFeedback feedback;
+  auto &stage = feedback.stage;
   std::future<std::unique_ptr<cpu::Player>> task;
   std::string current;
   auto remember = [&](std::string id, std::string name, bool profile) {
@@ -218,15 +221,21 @@ void launcher(Presenter &display, SDL_Window *window, const fs::path &root,
   };
   auto error = [&](const std::exception &e) {
     message = e.what();
-    report = Json{{"error", message}}.dump(2);
-    if (!log.empty()) {
-      std::ifstream in(log);
-      auto doc = Json::parse(in, nullptr, false);
-      if (doc.is_object() && doc.contains("summary") &&
-          !doc["summary"]["first_blocker"].is_null()) {
-        report = doc["summary"].dump(2);
-        message = "Unsupported guest operation. Copy the report and share it "
-                  "with the trace to diagnose the first blocker.";
+    report = Json{{"error", message}}.dump(2, ' ', false,
+                                           Json::error_handler_t::replace);
+    if (!log.empty() && !feedback.summary.empty()) {
+      auto summary = Json::parse(feedback.summary, nullptr, false);
+      if (summary.is_object() && !summary["first_blocker"].is_null()) {
+        auto &blocker = summary["first_blocker"];
+        auto reason = blocker.value("reason", "");
+        report = feedback.summary;
+        if (reason == "loader")
+          message = blocker.value("error", message) +
+                    ". Check the base game, update and patch versions.";
+        else
+          message = "Guest stopped: " + reason +
+                    ". Copy this report for diagnosis, or open the trace for "
+                    "the preceding calls.";
       }
     }
   };
@@ -273,6 +282,7 @@ void launcher(Presenter &display, SDL_Window *window, const fs::path &root,
         stage = 4;
         waiting();
         stage = 5;
+        waiting();
         desktop_loop(
             display, root, nullptr, window, std::move(p),
             [&] {
@@ -292,6 +302,11 @@ void launcher(Presenter &display, SDL_Window *window, const fs::path &root,
         message.clear();
         log.clear();
         stage = 0;
+        feedback.name.clear();
+        feedback.titleId.clear();
+        feedback.profiled = false;
+        feedback.summary.clear();
+        feedback.detailed = trace || diagnostic;
         if (!fs::is_directory(path) && path.has_extension()) {
           auto ext = utf8(path.extension());
           std::transform(ext.begin(), ext.end(), ext.begin(),
@@ -312,14 +327,21 @@ void launcher(Presenter &display, SDL_Window *window, const fs::path &root,
                          ".json")
                   : options.output;
         task = std::async(
-            std::launch::async, [path, root, log, diagnostic, &stage] {
+            std::launch::async, [path, root, log, diagnostic, &feedback] {
               return std::make_unique<cpu::Player>(path, root, "dm/games", log,
-                                                   diagnostic, &stage);
+                                                   diagnostic, &feedback);
             });
       }
     } catch (const std::exception &e) {
       SDL_SetWindowTitle(window, "Peanuts PC");
       SDL_SetWindowSize(window, 1280, 720);
+      if (!task.valid() && !feedback.name.empty()) {
+        try {
+          remember(feedback.titleId, feedback.name, feedback.profiled);
+        } catch (const std::exception &saveError) {
+          SDL_Log("%s", saveError.what());
+        }
+      }
       error(e);
     }
     canvas.begin();
@@ -364,12 +386,21 @@ void launcher(Presenter &display, SDL_Window *window, const fs::path &root,
             if (!src.empty()) {
               if (!fs::is_regular_file(src) || !fs::file_size(src))
                 throw std::runtime_error("Choose a non-empty file.");
+              if (i == 2) {
+                std::ifstream zip(src, std::ios::binary);
+                char magic[4];
+                if (!zip.read(magic, 4) ||
+                    std::string_view(magic, 4) != "PK\x03\x04")
+                  throw std::runtime_error(
+                      "Select a non-empty firmware ZIP archive.");
+              } else if (src.filename() != L"prod.keys")
+                throw std::runtime_error("Choose your prod.keys file.");
               if (!fs::exists(dest) || !fs::equivalent(src, dest))
                 fs::copy_file(src, dest, fs::copy_options::overwrite_existing);
             }
           }
           ui::SameLine();
-          ui::TextDisabled(fs::exists(dest) ? "Installed locally"
+          ui::TextDisabled(fs::exists(dest) ? "Saved locally"
                                             : "Not installed");
         }
         ui::Separator();
@@ -466,8 +497,24 @@ void launcher(Presenter &display, SDL_Window *window, const fs::path &root,
     }
     ui::EndChild();
     canvas.end();
-    if (smoke)
-      return;
+    if (smoke) {
+      if (options.game.empty())
+        return;
+      if (!injected) {
+        SDL_Event drop{};
+        drop.type = SDL_DROPFILE;
+        drop.drop.file = SDL_strdup(utf8(options.game).c_str());
+        if (!drop.drop.file || SDL_PushEvent(&drop) != 1) {
+          SDL_free(drop.drop.file);
+          throw std::runtime_error("SDL drop unavailable");
+        }
+        injected = true;
+      } else if (!message.empty()) {
+        if (report != feedback.summary || report.empty())
+          throw std::runtime_error(message);
+        return;
+      }
+    }
     SDL_Delay(12);
   }
 }

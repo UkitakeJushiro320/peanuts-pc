@@ -176,10 +176,11 @@ target_compile_features(_nxyaz0 PRIVATE c_std_17)
 set(PC_NXIMPORT_DIR "" CACHE PATH "Native x64 MinGW build of dm/peanuts/import")
 if(PC_NXIMPORT_DIR)
   add_custom_target(stage_importer ALL
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:PeanutsPC>"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PC_NXIMPORT_DIR}/nximport_cli.exe"
       "${PC_NXIMPORT_DIR}/libnximport.dll" "$<TARGET_FILE_DIR:PeanutsPC>" VERBATIM)
   add_test(NAME bundled_importer COMMAND Python3::Interpreter "${CMAKE_SOURCE_DIR}/tests/bundled_importer.py"
     "$<TARGET_FILE_DIR:PeanutsPC>" "${PC_NXIMPORT_DIR}/direct_test.exe")
 endif()
-add_test(NAME launcher_smoke COMMAND PeanutsPC --check-launcher)
+add_test(NAME launcher_smoke COMMAND Python3::Interpreter "${CMAKE_SOURCE_DIR}/tests/launcher_smoke.py" "$<TARGET_FILE:PeanutsPC>")
 set_tests_properties(launcher_smoke PROPERTIES TIMEOUT 45)

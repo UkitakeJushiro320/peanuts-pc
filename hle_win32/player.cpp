@@ -66,9 +66,15 @@ std::string title(std::string value) {
 }
 } // namespace
 Player::Player(fs::path game, const fs::path &data, const fs::path &profiles,
-               const fs::path &output, bool allow, std::atomic<int> *stage)
+               const fs::path &output, bool allow, BootFeedback *feedback)
     : trace(output, allow), runtime(data) {
   BootTrace::Scope boot(&trace);
+  auto stage = feedback ? &feedback->stage : nullptr;
+  if (feedback) {
+    trace.detailed = feedback->detailed;
+    trace.finalSummary = &feedback->summary;
+  }
+  std::string displayName;
 #ifdef _WIN32
   auto keys = fs::absolute(data / "prod.keys");
   if (fs::is_regular_file(keys)) {
@@ -100,6 +106,11 @@ Player::Player(fs::path game, const fs::path &data, const fs::path &profiles,
       if (row >> marker >> tid >> app >> base >> kind >> type &&
           marker == "title" && app == "app" && type == "base") {
         id = title(base);
+        auto begin = line.find("name \"");
+        if (begin != line.npos) {
+          begin += 6;
+          displayName = line.substr(begin, line.find('"', begin) - begin);
+        }
         break;
       }
     }
@@ -149,7 +160,7 @@ Player::Player(fs::path game, const fs::path &data, const fs::path &profiles,
   titleId = id;
   uint64_t reserve = 0, alias = 0, stack = 0;
   uint64_t heap = 0x10000000;
-  name = game.filename().string();
+  name = displayName.empty() ? game.filename().string() : displayName;
   bool modded =
       !id.empty() && (is_directory(data / "mods" / id / "exefs") ||
                       is_directory(data / "mods" / id / "exefs_patches"));
@@ -221,6 +232,11 @@ Player::Player(fs::path game, const fs::path &data, const fs::path &profiles,
           reserve = n;
       }
     }
+  }
+  if (feedback) {
+    feedback->name = name;
+    feedback->titleId = id;
+    feedback->profiled = profiled;
   }
   trace.event("profile",
               ",\"title_id\":" + quote(id) +

@@ -37,6 +37,8 @@ int main(int argc, char **argv) {
   bool headless = false;
   const bool check =
       argc == 2 && std::string_view(argv[1]) == "--check-sdl-vulkan";
+  const bool smoke =
+      argc >= 2 && std::string_view(argv[1]) == "--check-launcher";
   try {
     if (check) {
       if (SDL_Init(SDL_INIT_VIDEO) != 0)
@@ -50,8 +52,10 @@ int main(int argc, char **argv) {
       return 0;
     }
     auto root = pc::data_directory();
-    bool smoke = argc == 2 && std::string_view(argv[1]) == "--check-launcher";
+
     pc::cpu::BootOptions options(smoke ? 1 : argc, argv);
+    if (smoke && argc == 3)
+      options.game = argv[2];
     headless = options.headless;
     auto game = options.game;
     std::unique_ptr<pc::cpu::Player> player;
@@ -98,8 +102,7 @@ int main(int argc, char **argv) {
     return 0;
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';
-    if (headless || check ||
-        (argc == 2 && std::string_view(argv[1]) == "--check-launcher")) {
+    if (headless || check || smoke) {
       return 1;
     }
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Peanuts PC", error.what(),

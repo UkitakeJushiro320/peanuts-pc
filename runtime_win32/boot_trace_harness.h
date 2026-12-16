@@ -43,6 +43,8 @@ struct BootTrace {
       frames{}, stubbed{};
   std::atomic<bool> halted{};
   bool allow;
+  bool detailed = true;
+  std::string *finalSummary = nullptr;
   std::string first;
   BootTrace(const std::filesystem::path &, bool);
   ~BootTrace();

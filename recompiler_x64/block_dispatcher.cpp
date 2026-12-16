@@ -100,7 +100,7 @@ Result Dispatcher::run(Arm64State &s, Memory &m, const Bridge &bridge,
     }
     auto before = chain.remaining;
     // Trace every executed block boundary, including cached native tail edges.
-    bool tracing = t && t->out.is_open();
+    bool tracing = t && t->detailed && t->out.is_open();
     if (tracing) {
       t->enter(s.pc, text[(s.pc - base) / 4]);
       chain.remaining = 1;

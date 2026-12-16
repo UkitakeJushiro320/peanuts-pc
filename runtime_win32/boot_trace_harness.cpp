@@ -76,6 +76,9 @@ BootTrace::BootTrace(const std::filesystem::path &path, bool a) : allow(a) {
   }
 }
 void BootTrace::event(std::string_view type, std::string fields) {
+  if (!detailed && type != "blocker" && type != "profile" && type != "module" &&
+      type != "ipc_stub")
+    return;
   std::lock_guard l(mutex);
   if (!out.is_open())
     return;
@@ -188,6 +191,8 @@ BootTrace::~BootTrace() {
                  ",\"shaders\":" + num(shaders) + ",\"frames\":" + num(frames) +
                  ",\"first_blocker\":" + (first.empty() ? "null" : first) + "}";
   out << "\n],\"summary\":" << summary << "}\n";
+  if (finalSummary)
+    *finalSummary = summary;
   out.close();
   std::cerr << "Boot summary: " << summary << '\n';
   if (!out)
