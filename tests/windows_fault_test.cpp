@@ -1,17 +1,7 @@
 #include "guest_fault.h"
 #include "win32_compat.h"
 using namespace pc::cpu;
-// Keep SEH separate from objects needing C++ unwinding.
-static bool probe(volatile uint8_t *ptr) {
-  __try {
-    *ptr = 1;
-  } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION
-                  ? EXCEPTION_EXECUTE_HANDLER
-                  : EXCEPTION_CONTINUE_SEARCH) {
-    return true;
-  }
-  return false;
-}
+extern "C" bool probe(volatile uint8_t *ptr);
 int main() {
   GuestVmem vm(36);
   uint64_t pc = 123;

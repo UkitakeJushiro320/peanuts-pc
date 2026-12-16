@@ -15,7 +15,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cmake -B build -G "Visual Studio 17 2022" -A x64 -T ${{ matrix.toolset }} -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows
-      - run: cmake --build build --config Release
+      - name: Build Windows targets
+        shell: pwsh
+        run: |
+          cmake --build build --config Release -- /fl "/flp:ErrorsOnly;LogFile=build-errors.log"
+          $status = $LASTEXITCODE
+          if ($status -ne 0 -and (Test-Path build-errors.log)) {
+            Get-Content build-errors.log | Select-Object -First 10 | ForEach-Object {
+              Write-Output "::error::$($_ -replace '%','%25')"
+            }
+          }
+          exit $status
       - run: ctest --test-dir build -C Release --output-on-failure
       - uses: actions/upload-artifact@v4
         with:

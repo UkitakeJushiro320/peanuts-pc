@@ -1,3 +1,4 @@
+#include "win32_compat.h"
 #include <SDL.h>
 #include <SDL_syswm.h>
 #include <vulkan/vulkan.h>
