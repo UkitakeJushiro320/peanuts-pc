@@ -20,8 +20,9 @@ uint32_t read32(std::span<const uint8_t> data, size_t off) {
 }
 unsigned hex(std::string_view str) {
   unsigned v;
-  auto [p, e] = std::from_chars(str.data(), str.data() + str.size(), v, 16);
-  check(e == std::errc{} && p == str.end());
+  const char *last = str.data() + str.size();
+  auto [p, e] = std::from_chars(str.data(), last, v, 16);
+  check(e == std::errc{} && p == last);
   return v;
 }
 // KIP1 BLZ streams decode from the end of the segment towards its prefix.

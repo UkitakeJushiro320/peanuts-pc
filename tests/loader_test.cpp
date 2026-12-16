@@ -81,6 +81,8 @@ int main() {
   opt = {};
   opt.patches = "@nsobid FF\n@enabled\n00000000 00000014";
   CHECK(rejected(opt));
+  opt.patches = "@enabled\n0g 00"; // Reject a partially parsed hex offset.
+  CHECK(rejected(opt));
   opt.patches = "@enabled\nffffffff 00";
   CHECK(rejected(opt));
   // Rewritten SVC gate, then an explicit fps overlay replacing it with a
