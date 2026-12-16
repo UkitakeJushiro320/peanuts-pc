@@ -65,4 +65,22 @@ int main() {
     ram[i] = i;
   run(0x4c408020);
   CHECK(s.q[0][15] == 30 && s.q[1][15] == 31);
+
+  // Boot PC 0x100000334: LDRSW X18, [X17, X18, LSL #2].
+  constexpr uint32_t op = 0xb8b27a32;
+  s.pc = 0x100000334ull;
+  s.x[17] = m.base;
+  s.x[18] = 3;
+  uint32_t negative = 0x80000007;
+  memcpy(ram + 12, &negative, 4);
+  auto epoch = m.epoch;
+  run(op);
+  CHECK(s.x[18] == 0xffffffff80000007ull && s.pc == 0x100000338ull);
+  CHECK(m.epoch == epoch && !memcmp(ram + 12, &negative, 4));
+  s.x[18] = 0;
+  run(op);
+  CHECK(s.x[18] == 0x03020100);
+  s.x[18] = 64;
+  Block fault(s.pc, {&op, 1});
+  CHECK(fault.run(s, m, b) == Result::fault && s.x[18] == 64);
 }

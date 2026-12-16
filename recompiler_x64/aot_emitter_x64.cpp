@@ -203,6 +203,9 @@ Result memory(Frame *f, W w) noexcept {
   Ins i(w);
   bool pair = i.is(0x3a000000, 0x28000000), ld1 = i.is(0xbf007000, 0x0c007000),
        vec = w >> 26 & 1, load = w >> 22 & 1;
+  // LDRSW uses opc=10: bit 22 alone would misclassify it as a store.
+  const bool signedWord = i.is(0xffe02c00, 0xb8a02800);
+  load |= signedWord;
   unsigned size = w >> 30, mode = 0;
   U off = 0;
   if (ld1) {
@@ -252,7 +255,7 @@ Result memory(Frame *f, W w) noexcept {
       if (load) {
         z = 0;
         memcpy(&z, p, bytes);
-        put(s, t, z);
+        put(s, t, signedWord ? sx(z, 32) : z);
       } else
         memcpy(p, &z, bytes);
     }
@@ -734,6 +737,8 @@ Step decode(W w) {
     return atom;
   bool vec = w >> 26 & 1;
   if (is(0x3a000000, 0x28000000) && (vec ? w >> 30 != 3 : !(w >> 30 & 1)))
+    return memory;
+  if (is(0xffe02c00, 0xb8a02800)) // LDRSW (register offset)
     return memory;
   if ((is(0x3b000000, 0x39000000) || is(0x3b200000, 0x38000000) ||
        is(0x3b202c00, 0x38202800)) &&
