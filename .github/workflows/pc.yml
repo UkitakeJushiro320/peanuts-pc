@@ -1,0 +1,85 @@
+name: Windows desktop
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        toolset: [v143, ClangCL]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-zlib
+      - name: Build native importer with Winpthreads
+        shell: msys2 {0}
+        run: |
+          cmake -S dm/peanuts/import -B nxbuild -G Ninja -DCMAKE_BUILD_TYPE=Release -DZLIB_USE_STATIC_LIBS=ON
+          cmake --build nxbuild --target nximport nximport_cli direct_test -j 4
+          ctest --test-dir nxbuild -R '^direct_test$' --output-on-failure
+      # Manifest mode installs sdl2[vulkan]:x64-windows from vcpkg.json.
+      - run: cmake -B build -G "Visual Studio 17 2022" -A x64 -T ${{ matrix.toolset }} -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows -DPython3_EXECUTABLE="$( (Get-Command python.exe).Source )" -DPC_NXIMPORT_DIR="$pwd/nxbuild"
+      - name: Build Windows targets
+        shell: pwsh
+        run: |
+          cmake --build build --config Release -- /fl "/flp:ErrorsOnly;LogFile=build-errors.log"
+          $status = $LASTEXITCODE
+          if ($status -ne 0 -and (Test-Path build-errors.log)) {
+            Get-Content build-errors.log | Select-Object -First 10 | ForEach-Object {
+              Write-Output "::error::$($_ -replace '%','%25')"
+            }
+          }
+          exit $status
+      - name: Run Windows tests
+        shell: pwsh
+        run: |
+          $pythonDir = Split-Path (Get-Command python.exe).Source
+          Copy-Item "$pythonDir/python312.dll" build/Release/
+          if (!(Test-Path build/Release/SDL2.dll)) { throw 'Missing app-local SDL2.dll' }
+          # GPU-less runners need a Win32 surface-capable ICD. Keep Mesa out of Release.
+          $mesa = Join-Path $env:RUNNER_TEMP mesa
+          $archive = "$mesa.7z"
+          Invoke-WebRequest https://github.com/pal1000/mesa-dist-win/releases/download/26.3.1/mesa3d-26.3.1-release-msvc.7z -OutFile $archive
+          if ((Get-FileHash $archive).Hash -ne '64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1') { throw 'Mesa checksum mismatch' }
+          7z x $archive "-o$mesa" -y
+          if ($LASTEXITCODE) { throw 'Mesa extraction failed' }
+          $driver = Get-ChildItem $mesa -Recurse -Filter '*lvp*.dll' | Where-Object FullName -Match 'x64|x86_64' | Select-Object -First 1
+          if (!$driver) { Write-Output '::error::Missing x64 Lavapipe driver'; exit 1 }
+          $env:PATH = "$($driver.DirectoryName);$env:PATH"
+          $env:VK_DRIVER_FILES = Join-Path $mesa lavapipe.json
+          $env:VK_ICD_FILENAMES = $env:VK_DRIVER_FILES
+          @{ file_format_version = '1.0.0'; ICD = @{ library_path = $driver.FullName; api_version = '1.3.0' } } | ConvertTo-Json | Set-Content $env:VK_DRIVER_FILES -Encoding utf8NoBOM
+          # Elevated Windows processes can ignore Vulkan environment overrides.
+          $drivers = 'HKLM:\SOFTWARE\Khronos\Vulkan\Drivers'
+          New-Item -Path $drivers -Force | Out-Null
+          New-ItemProperty -Path $drivers -Name $env:VK_DRIVER_FILES -Value 0 -PropertyType DWord -Force | Out-Null
+          $env:VK_LOADER_DEBUG = 'error,warn'
+          ctest --test-dir build -C Release --output-on-failure
+          $status = $LASTEXITCODE
+          Remove-ItemProperty -Path $drivers -Name $env:VK_DRIVER_FILES
+          if ($status -ne 0) {
+            Write-Output "::error::ICD $($driver.FullName)"
+            Select-String -Path build/Testing/Temporary/LastTest.log -Pattern 'loader|ERROR|WARNING' | Select-Object -Last 8 | ForEach-Object { Write-Output "::error::$($_.Line)" }
+            Select-String -Path build/Testing/Temporary/LastTest.log -Pattern "SDL_Vulkan_LoadLibrary|Traceback|Error:|AssertionError|launcher_smoke" | ForEach-Object { Write-Output "::error::$($_.Line)" }
+            Get-Content build/Testing/Temporary/LastTestsFailed.log | ForEach-Object { Write-Output "::error::Failed test $_" }
+          }
+          exit $status
+      - uses: actions/upload-artifact@v4
+        with:
+          name: peanuts-player-${{ matrix.toolset }}
+          path: |
+            build/Release/peanuts_player_win32.exe
+            build/Release/nximport_cli.exe
+            build/Release/_nxyaz0.pyd
+            build/Release/*.dll
+          if-no-files-found: error

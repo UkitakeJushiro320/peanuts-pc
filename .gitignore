@@ -16,3 +16,7 @@ HANDOFF*.md
 ONDEVICE*.md
 STUTTER-TEST*.md
 *.internal.md
+
+/build/
+/PeanutsData/
+/vcpkg_installed/
