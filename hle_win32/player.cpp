@@ -304,8 +304,8 @@ Player::Player(fs::path game, const fs::path &data, const fs::path &profiles,
   runtime.tlsBase = state.sp + 0x100000;
   state.tpidrro_el0 = state.sp + 4096;
   state.tpidr_el0 = state.tpidrro_el0;
-  if (!vm.commit(state.sp - 0x200000, 0x200000) ||
-      !vm.commit(state.tpidrro_el0, 4096))
+  if (!vm.commit(state.sp - 0x200000, 0x200000, GuestVmem::rw, GuestVmem::stack) ||
+      !vm.commit(state.tpidrro_el0, 4096, GuestVmem::rw, GuestVmem::tls))
     throw std::bad_alloc();
   runtime.execute = [this](Arm64State &s, std::stop_token stop) {
     BootTrace::Scope scope(&trace, &s);

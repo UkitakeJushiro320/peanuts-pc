@@ -277,7 +277,7 @@ Program link_modules(Memory &m, U base, std::vector<Object> objects,
       }
   std::lock_guard g(m.lock);
   if (m.vm)
-    require(m.vm->commit(base, align(end)));
+    require(m.vm->commit(base, align(end), GuestVmem::rw, GuestVmem::codeData));
   else
     require(m.map(base, end, 2));
   for (auto &d : modules) {

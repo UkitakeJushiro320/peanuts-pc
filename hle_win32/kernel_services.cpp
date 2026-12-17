@@ -1,8 +1,22 @@
 #include "boot_trace_harness.h"
 #include "guest_vmem.h"
 #include "runtime.h"
+#include <cstring>
 namespace pc::cpu {
 Result Runtime::kernelCall(Arm64State &s, Memory &m, uint32_t id) {
+  if (id == 6) { // QueryMemory: X0 = MemoryInfo*, X2 = address, X1 returns PageInfo.
+    if (!m.vm)
+      return Result::unbound;
+    std::lock_guard guard(m.lock);
+    auto out = m.map(s.x[0], sizeof(GuestVmem::MemoryInfo), 2);
+    if (!out)
+      return Result::fault;
+    auto info = m.vm->query(s.x[2]);
+    std::memcpy(out, &info, sizeof info);
+    ++m.epoch;
+    s.x[0] = s.x[1] = 0;
+    return Result::ok;
+  }
   if (id == 0x29) {
     switch (s.x[1]) {
     case 2:

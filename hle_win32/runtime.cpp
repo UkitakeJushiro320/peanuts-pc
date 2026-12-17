@@ -88,7 +88,7 @@ Result Runtime::control(Arm64State &s, Memory &m, uint32_t id) {
     t->state.sp = x[3];
     if (m.vm) {
       auto tls = tlsBase + uint64_t(threads.size()) * 4096;
-      if (!m.vm->commit(tls, 4096))
+      if (!m.vm->commit(tls, 4096, GuestVmem::rw, GuestVmem::tls))
         return Result::fault;
       t->state.tpidrro_el0 = t->state.tpidr_el0 = tls;
     }
@@ -206,7 +206,7 @@ Runtime::Runtime(std::filesystem::path dir) : root(std::move(dir)) {
   std::filesystem::create_directories(root / "romfs");
   files.saveRoot(root / "save");
   bridge.user = this;
-  for (auto id : {1,    2,    4,    5,    0x1f, 0x21, 7,    8,  9,    10,  11,
+  for (auto id : {1,    2,    4,    5, 6, 0x1f, 0x21, 7,    8,  9,    10,  11,
                   0x11, 0x12, 0x16, 0x17, 0x18, 0x1a, 0x1b, 30, 0x29, 0x45})
     bridge.svc[id] = svc;
   bridge.hle = {call<Service::fs>,     call<Service::hid>,

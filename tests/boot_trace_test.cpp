@@ -84,4 +84,28 @@ int main() {
     CHECK(p.state.x[0] == 42 && p.state.pc == p.program.bases.at("main") + 12);
     CHECK(p.trace.first.find("\"opcode\":4294967295") != std::string::npos);
   }
+  // SVC 6 at boot: query an unaligned code address into a guest stack record.
+  file[66] = 0xd40000c1;
+  file[67] = 0xd40000e1;
+  std::ofstream(game / "exefs" / "main", std::ios::binary)
+      .write((char *)file, sizeof file);
+  {
+    Player p(game, w.root / "data", w.root);
+    auto &s = p.state;
+    auto out = s.sp - 64;
+    s.x[0] = out;
+    s.x[1] = 123;
+    s.x[2] = p.memory.base + 33;
+    CHECK(p.step(8) == Result::stopped && !s.x[0] && !s.x[1]);
+    GuestVmem::MemoryInfo info{};
+    memcpy(&info, p.memory.map(out, sizeof info), sizeof info);
+    CHECK(info.base == p.memory.base && info.length == 8192 &&
+          info.state == GuestVmem::code && info.permission == GuestVmem::rx);
+    CHECK(p.vm.query(out).state == GuestVmem::stack);
+    CHECK(p.vm.query(s.tpidrro_el0).state == GuestVmem::tls);
+    CHECK(p.vm.query(0).length == p.memory.base);
+    CHECK(p.vm.query(UINT64_MAX).state == GuestVmem::inaccessible);
+    s.x[0] = p.memory.base;
+    CHECK(p.runtime.bridge.invoke(s, p.memory, 0, 6) == Result::fault);
+  }
 }

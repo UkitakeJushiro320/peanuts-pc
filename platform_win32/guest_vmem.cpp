@@ -39,7 +39,34 @@ GuestVmem::~GuestVmem() {
 bool GuestVmem::valid(uint64_t a, uint64_t n) const {
   return a && n && a % page == 0 && n % page == 0 && a < size && n <= size - a;
 }
-bool GuestVmem::commit(uint64_t a, uint64_t n, unsigned rights) {
+GuestVmem::MemoryInfo GuestVmem::query(uint64_t address) const {
+  std::shared_lock lock(mutex);
+  if (address >= size)
+    return {size, uint64_t(0) - size, inaccessible};
+  const auto key = address - address % page;
+  auto it = pages.lower_bound(key);
+  // Jump directly across sparse holes, including the gap before the first NSO.
+  if (it == pages.end() || it->first != key) {
+    auto end = it == pages.end() ? size : it->first;
+    auto start = it == pages.begin() ? 0 : std::prev(it)->first + page;
+    return {start, end - start};
+  }
+  const auto &entry = it->second;
+  auto same = [&](const Page &p) {
+    return p.rights == entry.rights && p.state == entry.state;
+  };
+  auto start = key, end = key + page;
+  for (auto left = it; left != pages.begin();) {
+    --left;
+    if (left->first + page != start || !same(left->second))
+      break;
+    start -= page;
+  }
+  while (++it != pages.end() && it->first == end && same(it->second))
+    end += page;
+  return {start, end - start, entry.state, 0, entry.rights};
+}
+bool GuestVmem::commit(uint64_t a, uint64_t n, unsigned rights, State state) {
   std::unique_lock l(mutex);
   if (!valid(a, n) ||
       (rights != rw && rights != r && rights != none && rights != rx))
@@ -57,7 +84,7 @@ bool GuestVmem::commit(uint64_t a, uint64_t n, unsigned rights) {
     return false;
 #endif
   for (auto i = a; i < a + n; i += page)
-    pages.emplace(i, Page{i, rights});
+    pages.emplace(i, Page{i, rights, state});
   ++revision;
   return true;
 }
@@ -70,7 +97,12 @@ bool GuestVmem::protect(uint64_t a, uint64_t n, unsigned rights) {
     if (!pages.contains(i))
       return false;
   for (auto i = a; i < a + n; i += page)
-    pages.at(i).rights = rights;
+  {
+    auto &p = pages.at(i);
+    p.rights = rights;
+    if (p.state == codeData || p.state == code)
+      p.state = rights == rw ? codeData : code;
+  }
   ++revision;
   return true;
 }
@@ -83,7 +115,7 @@ bool GuestVmem::mirror(uint64_t dst, uint64_t src, uint64_t n) {
         pages.at(src + i).backing != src + i)
       return false;
   for (uint64_t i = 0; i < n; i += page) {
-    pages.emplace(dst + i, Page(pages.at(src + i)));
+    pages.emplace(dst + i, Page{src + i, pages.at(src + i).rights, stack});
     mirrored.insert(src + i);
   }
   ++revision;
